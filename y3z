@@ -1,0 +1,1671 @@
+-- ==================================================
+--   y3z script v5.1 — Multi-Select Edition
+--   150 Shaders | Multi-Select | Cross-Platform
+-- ==================================================
+local ok, err = pcall(function()
+
+local Players=game:GetService("Players")
+local CoreGui=game:GetService("CoreGui")
+local TweenService=game:GetService("TweenService")
+local UIS=game:GetService("UserInputService")
+local Lighting=game:GetService("Lighting")
+local VirtualUser=game:GetService("VirtualUser")
+local RunService=game:GetService("RunService")
+local HttpService=game:GetService("HttpService")
+local TeleportService=game:GetService("TeleportService")
+local LP=Players.LocalPlayer
+
+local function getUIParent()
+    local okGui, hui = pcall(function()
+        return (gethui and gethui()) or nil
+    end)
+    if okGui and hui then return hui end
+    local okCore = pcall(function() return CoreGui:GetChildren() end)
+    if okCore then return CoreGui end
+    return LP:WaitForChild("PlayerGui")
+end
+local UIParent = getUIParent()
+
+-- ============ كشف الجهاز ============
+local device={Type="PC",IsTouch=false}
+local function detectDevice()
+    if UIS.GamepadEnabled and not UIS.KeyboardEnabled and not UIS.TouchEnabled then device.Type="Console"
+    elseif UIS.TouchEnabled and not UIS.KeyboardEnabled then
+        local cam=workspace.CurrentCamera; local vp=cam and cam.ViewportSize or Vector2.new(800,600)
+        device.Type = (vp.X>=900 and vp.Y>=600) and "Tablet" or "Mobile"
+    else device.Type="PC" end
+    device.IsTouch = UIS.TouchEnabled
+end
+detectDevice()
+
+-- ============ الألوان ============
+local BG1=Color3.fromRGB(8,8,8); local BG2=Color3.fromRGB(18,18,18)
+local BG3=Color3.fromRGB(32,32,32); local BG4=Color3.fromRGB(48,48,48)
+local BG5=Color3.fromRGB(64,64,64); local FG2=Color3.fromRGB(180,180,180)
+local FG3=Color3.fromRGB(105,105,105); local WHT=Color3.fromRGB(255,255,255)
+local BLK=Color3.fromRGB(0,0,0); local BRD=Color3.fromRGB(90,90,90)
+
+if not getgenv then getgenv=function() return _G end end
+getgenv().Y3Z = getgenv().Y3Z or {}
+getgenv().Y3Z.Language = getgenv().Y3Z.Language
+getgenv().Y3Z.BoxScale = getgenv().Y3Z.BoxScale or 1.0
+getgenv().Y3Z.UIScale = getgenv().Y3Z.UIScale or 1.0
+getgenv().Y3Z.ActiveShader = getgenv().Y3Z.ActiveShader
+getgenv().Y3Z.ShaderStates = getgenv().Y3Z.ShaderStates or {}
+getgenv().Y3Z.Favorites = getgenv().Y3Z.Favorites or {}
+getgenv().Y3Z.MultiSelect = getgenv().Y3Z.MultiSelect or false
+getgenv().Y3Z.Device = device.Type
+
+-- ============ حفظ/تحميل ============
+local function saveSlot(n,data)
+    if not writefile then return false end
+    local ok,enc = pcall(function() return HttpService:JSONEncode(data) end)
+    if not ok then return false end
+    return (pcall(function() writefile("y3z_slot"..n..".json",enc) end))
+end
+local function loadSlot(n)
+    if not isfile or not readfile then return nil end
+    if not isfile("y3z_slot"..n..".json") then return nil end
+    local ok,c = pcall(function() return readfile("y3z_slot"..n..".json") end)
+    if not ok then return nil end
+    local ok2,d = pcall(function() return HttpService:JSONDecode(c) end)
+    return ok2 and d or nil
+end
+
+-- ============ الإضاءة ============
+local Orig={Brightness=Lighting.Brightness,ClockTime=Lighting.ClockTime,Ambient=Lighting.Ambient,OutdoorAmbient=Lighting.OutdoorAmbient,FogColor=Lighting.FogColor,FogEnd=Lighting.FogEnd,FogStart=Lighting.FogStart}
+local Effects={}
+local function ClearEffects()
+    for _,e in pairs(Effects) do if e and e.Parent then e:Destroy() end end
+    Effects={}
+end
+local function ResetLighting()
+    ClearEffects()
+    pcall(function()
+        Lighting.Brightness=Orig.Brightness; Lighting.ClockTime=Orig.ClockTime
+        Lighting.Ambient=Orig.Ambient; Lighting.OutdoorAmbient=Orig.OutdoorAmbient
+        Lighting.FogColor=Orig.FogColor; Lighting.FogEnd=Orig.FogEnd; Lighting.FogStart=Orig.FogStart
+    end)
+end
+local function lerp(a,b,t) return a+(b-a)*t end
+
+local S -- تعريف مسبق ليراه ApplyAllActiveShaders
+
+-- ✅✅ الميزة الجديدة: دمج كل الشيدرات المفعّلة معاً
+local function ApplyAllActiveShaders()
+    ResetLighting()
+    if not S then return end
+    local enabled={}
+    for _,s in ipairs(S) do
+        local st=getgenv().Y3Z.ShaderStates[s.id]
+        if st and st.enabled then table.insert(enabled,{shader=s,intensity=st.intensity}) end
+    end
+    if #enabled==0 then return end
+
+    local bSum,bCnt=0,0; local conSum,conCnt=0,0; local satSum,satCnt=0,0
+    local tR,tG,tB,tCnt=0,0,0,0
+    local bloomI,bloomS,bloomC=0,0,0; local blurMax=0
+    local clock,amb,oamb,fgC,fgE=nil,nil,nil,nil,nil
+
+    for _,e in ipairs(enabled) do
+        local cfg=e.shader.cfg; local i=math.min(e.intensity,3)
+        if cfg.Brightness then bSum=bSum+lerp(Orig.Brightness,cfg.Brightness,math.min(i,1)); bCnt=bCnt+1 end
+        if cfg.ClockTime then clock=cfg.ClockTime end
+        if cfg.Ambient then amb=cfg.Ambient end
+        if cfg.OutdoorAmbient then oamb=cfg.OutdoorAmbient end
+        if cfg.FogColor then fgC=cfg.FogColor end
+        if cfg.FogEnd then fgE=(fgE and math.min(fgE,cfg.FogEnd)) or cfg.FogEnd end
+        if cfg.ColorCorrection then
+            local c=cfg.ColorCorrection
+            if c.TintColor then tR=tR+c.TintColor.R; tG=tG+c.TintColor.G; tB=tB+c.TintColor.B; tCnt=tCnt+1 end
+            if c.Contrast then conSum=conSum+(c.Contrast-1)*i; conCnt=conCnt+1 end
+            if c.Saturation then satSum=satSum+(c.Saturation-1)*i; satCnt=satCnt+1 end
+        end
+        if cfg.Bloom then
+            bloomI=bloomI+cfg.Bloom.Intensity*i
+            if cfg.Bloom.Size then bloomS=bloomS+cfg.Bloom.Size; bloomC=bloomC+1 end
+        end
+        if cfg.Blur then blurMax=math.max(blurMax,cfg.Blur.Size*i) end
+    end
+
+    pcall(function()
+        if bCnt>0 then Lighting.Brightness=bSum/bCnt end
+        if clock then Lighting.ClockTime=clock end
+        if amb then Lighting.Ambient=amb end
+        if oamb then Lighting.OutdoorAmbient=oamb end
+        if fgC then Lighting.FogColor=fgC end
+        if fgE then Lighting.FogEnd=fgE end
+    end)
+
+    if tCnt>0 or conCnt>0 or satCnt>0 then
+        local cc=Instance.new("ColorCorrectionEffect")
+        if tCnt>0 then cc.TintColor=Color3.new(tR/tCnt,tG/tCnt,tB/tCnt) end
+        if conCnt>0 then cc.Contrast=math.clamp(conSum/conCnt,-1,1) end
+        if satCnt>0 then cc.Saturation=math.clamp(satSum/satCnt,-1,1) end
+        cc.Parent=Lighting; table.insert(Effects,cc)
+    end
+    if bloomI>0 then
+        local b=Instance.new("BloomEffect")
+        b.Intensity=math.min(bloomI,3)
+        if bloomC>0 then b.Size=bloomS/bloomC end
+        b.Parent=Lighting; table.insert(Effects,b)
+    end
+    if blurMax>0 then
+        local b=Instance.new("BlurEffect")
+        b.Size=math.min(blurMax,56); b.Parent=Lighting; table.insert(Effects,b)
+    end
+end
+local ApplyShader=ApplyAllActiveShaders
+
+-- ============ النصوص ============
+local Str = {
+    ar = {
+        tabs={"الشيدرات","الأدوات","المرئيات","اللاعبين","المفضلة","الإعدادات"},
+        uiScale="حجم الواجهة", uiScaleDesc="يُكبّر أو يُصغّر الواجهة — + / −",
+        boxScale="حجم المربع", boxScaleDesc="يتحكم بحجم المربع العائم — + / −",
+        reset="إعادة تعيين الإضاءة", resetDesc="يلغي كل الشيدرات ويعيد الإضاءة الأصلية",
+        save="حفظ", load="تحميل", slot="فتحة",
+        saveDesc="يحفظ الإعدادات في فتحة (3 متاحة)",
+        device="الجهاز الحالي", deviceDesc="يُكتشف تلقائياً — يمكنك تغييره",
+        enable="تشغيل", active="مفعل",
+        resetAll="إعادة تعيين الكل",
+        speed="السرعة", jump="القفز", infJump="قفز لا نهائي",
+        noclip="اختراق", fly="طيران", fullBright="إضاءة كاملة",
+        antiAfk="منع الطرد", fpsBoost="تحسين FPS", autoCycle="تبديل تلقائي",
+        resetChar="إعادة الرسترة", clearChat="مسح الشات",
+        rejoin="إعادة الاتصال",
+        timeCtrl="التحكم بالوقت", gravityCtrl="التحكم بالجاذبية",
+        musicPlayer="مشغل الموسيقى", musicPH="رابط الصوت...", play="شغّل", stop="أوقف",
+        esp="ESP", nameTags="الأسماء", fov="مجال الرؤية",
+        crosshair="علامة التصويب", cinematicBars="أشرطة سينمائية", dimmer="تعتيم",
+        playersList="قائمة اللاعبين", refresh="تحديث", teleport="انتقال", copyName="نسخ", noPlayers="لا يوجد لاعبون",
+        countLabel="الشيدرات", activeLabel="النشط", none="لا يوجد",
+        searchPH="🔍 ابحث...", random="🎲 عشوائي", multiSelect="🔀 اختيار متعدد",
+        multiOn="متعدد", multiOff="فردي",
+        noFav="لا توجد مفضلة", welcome="مرحباً بك في سكربت y3z",
+        welcomeSub="نتمنى أن ينال إعجابك ✨",
+        detectDevice="تم اكتشاف جهازك", confirm="تأكيد",
+        deviceLabel="الجهاز", close="إغلاق",
+        saved="✅ حفظ", loaded="✅ تحميل",
+        multiDesc="عند التفعيل: يمكن تشغيل أكثر من شيدر معاً ودمج تأثيراتهم",
+    },
+    en = {
+        tabs={"Shaders","Utilities","Visuals","Players","Favorites","Settings"},
+        uiScale="UI Size", uiScaleDesc="Zoom the whole UI — + / −",
+        boxScale="Box Size", boxScaleDesc="Controls the floating box — + / −",
+        reset="Reset Lighting", resetDesc="Removes all shaders and restores lighting",
+        save="Save", load="Load", slot="Slot",
+        saveDesc="Saves settings to a slot (3 available)",
+        device="Current Device", deviceDesc="Auto-detected — you can change it",
+        enable="Enable", active="Active",
+        resetAll="Reset All",
+        speed="Speed", jump="Jump", infJump="Infinite Jump",
+        noclip="Noclip", fly="Fly", fullBright="Full Bright",
+        antiAfk="Anti-AFK", fpsBoost="FPS Boost", autoCycle="Auto Cycle",
+        resetChar="Reset Character", clearChat="Clear Chat",
+        rejoin="Rejoin",
+        timeCtrl="Time Control", gravityCtrl="Gravity Control",
+        musicPlayer="Music Player", musicPH="Sound URL...", play="Play", stop="Stop",
+        esp="ESP", nameTags="Name Tags", fov="Field of View",
+        crosshair="Crosshair", cinematicBars="Cinematic Bars", dimmer="Dimmer",
+        playersList="Players List", refresh="Refresh", teleport="Teleport", copyName="Copy", noPlayers="No players",
+        countLabel="Shaders", activeLabel="Active", none="None",
+        searchPH="🔍 Search...", random="🎲 Random", multiSelect="🔀 Multi-Select",
+        multiOn="Multi", multiOff="Single",
+        noFav="No favorites", welcome="Welcome to y3z script",
+        welcomeSub="We hope you enjoy it ✨",
+        detectDevice="Detected your device", confirm="Confirm",
+        deviceLabel="Device", close="Close",
+        saved="✅ Saved", loaded="✅ Loaded",
+        multiDesc="When ON: enable multiple shaders together and merge their effects",
+    }
+}
+local function T(k) local l=getgenv().Y3Z.Language or "ar"; return (Str[l] and Str[l][k]) or k end
+
+-- ============ الفئات (15) ============
+local Cat = {
+    {id="realistic",ar="واقعية",en="Realistic",ic="🎬"},
+    {id="cinematic",ar="سينمائية",en="Cinematic",ic="🎥"},
+    {id="fantasy",ar="خيالية",en="Fantasy",ic="🔮"},
+    {id="colorful",ar="ملونة",en="Colorful",ic="🌈"},
+    {id="special",ar="خاصة",en="Special",ic="✨"},
+    {id="nature",ar="طبيعة",en="Nature",ic="🌿"},
+    {id="horror",ar="رعب",en="Horror",ic="👻"},
+    {id="anime",ar="أنمي",en="Anime",ic="🌸"},
+    {id="gaming",ar="ألعاب",en="Gaming",ic="🎮"},
+    {id="urban",ar="حضرية",en="Urban",ic="🏙️"},
+    {id="artistic",ar="فنية",en="Artistic",ic="🎨"},
+    {id="elemental",ar="عناصر",en="Elemental",ic="🔥"},
+    {id="retro",ar="ريترو",en="Retro",ic="📼"},
+    {id="mood",ar="مزاجية",en="Mood",ic="💭"},
+    {id="scifi",ar="خيال علمي",en="Sci-Fi",ic="🚀"},
+}
+local function CN(c) return getgenv().Y3Z.Language=="ar" and c.ar or c.en end
+
+-- ============ 150 شيدر ============
+local function CC(t,c,s) return {TintColor=t,Contrast=c,Saturation=s} end
+S = {
+    -- Realistic (10)
+    {id="rtx",cat="realistic",ar="RTX",en="RTX",ic="🎬",cfg={Brightness=2.8,ClockTime=14,ColorCorrection=CC(nil,1.2,1.15),Bloom={Intensity=0.6}}},
+    {id="hd",cat="realistic",ar="HD",en="HD",ic="📺",cfg={Brightness=2.6,ColorCorrection=CC(nil,1.15,1.1),Bloom={Intensity=0.3}}},
+    {id="cinema",cat="realistic",ar="سينمائي",en="Cinema",ic="🎥",cfg={Brightness=2.2,ColorCorrection=CC(Color3.fromRGB(255,240,220),1.15,1),Bloom={Intensity=0.4}}},
+    {id="sunset",cat="realistic",ar="غروب",en="Sunset",ic="🌅",cfg={Brightness=1.8,ClockTime=17.5,FogColor=Color3.fromRGB(255,180,120),FogEnd=5000,ColorCorrection=CC(Color3.fromRGB(255,200,150),1,1)}},
+    {id="day",cat="realistic",ar="نهار",en="Day",ic="☀️",cfg={Brightness=3,ClockTime=12,Ambient=Color3.fromRGB(150,150,150),OutdoorAmbient=Color3.fromRGB(220,220,220)}},
+    {id="night",cat="realistic",ar="ليل",en="Night",ic="🌙",cfg={Brightness=0.5,ClockTime=0,Ambient=Color3.fromRGB(20,25,40),ColorCorrection=CC(Color3.fromRGB(150,180,255),1,1)}},
+    {id="golden",cat="realistic",ar="ذهبي",en="Golden",ic="🌇",cfg={Brightness=2,ClockTime=17,FogColor=Color3.fromRGB(255,200,130),FogEnd=8000,ColorCorrection=CC(Color3.fromRGB(255,220,150),1.1,1),Bloom={Intensity=0.5}}},
+    {id="crystal",cat="realistic",ar="كريستال",en="Crystal",ic="💎",cfg={Brightness=2.7,ColorCorrection=CC(nil,1.1,1.2)}},
+    {id="sharp",cat="realistic",ar="حاد",en="Sharp",ic="🔪",cfg={Brightness=2.5,ColorCorrection=CC(nil,1.4,1.25)}},
+    {id="softfocus",cat="realistic",ar="تركيز ناعم",en="Soft Focus",ic="🌸",cfg={Brightness=2.2,Blur={Size=4},ColorCorrection=CC(nil,0.9,1)}},
+    -- Cinematic (10)
+    {id="noir",cat="cinematic",ar="نوار",en="Noir",ic="🖤",cfg={Brightness=1.5,ColorCorrection=CC(Color3.fromRGB(200,200,210),1.4,0)}},
+    {id="hollywood",cat="cinematic",ar="هوليوود",en="Hollywood",ic="🌟",cfg={Brightness=2.3,ColorCorrection=CC(Color3.fromRGB(255,235,200),1.2,1),Bloom={Intensity=0.7}}},
+    {id="dramatic",cat="cinematic",ar="دراماتيكي",en="Dramatic",ic="🎭",cfg={Brightness=1.5,ColorCorrection=CC(nil,1.5,1),Bloom={Intensity=0.4}}},
+    {id="dreamy",cat="cinematic",ar="حالم",en="Dreamy",ic="💭",cfg={Brightness=2.4,Blur={Size=2},ColorCorrection=CC(Color3.fromRGB(255,220,255),0.85,1),Bloom={Intensity=0.8}}},
+    {id="vintage",cat="cinematic",ar="عتيق",en="Vintage",ic="📷",cfg={Brightness=2,ColorCorrection=CC(Color3.fromRGB(220,180,130),1,0.85)}},
+    {id="sepia",cat="cinematic",ar="سيبيا",en="Sepia",ic="🟤",cfg={Brightness=2,ColorCorrection=CC(Color3.fromRGB(200,160,100),1,0.3)}},
+    {id="bw",cat="cinematic",ar="B&W",en="B&W",ic="⚪",cfg={ColorCorrection=CC(nil,1.15,0)}},
+    {id="hicon",cat="cinematic",ar="تباين عالي",en="High Contrast",ic="🔲",cfg={ColorCorrection=CC(nil,1.6,1)}},
+    {id="locon",cat="cinematic",ar="تباين منخفض",en="Low Contrast",ic="🔳",cfg={ColorCorrection=CC(nil,0.75,1)}},
+    {id="pastel",cat="cinematic",ar="باستيل",en="Pastel",ic="🎨",cfg={ColorCorrection=CC(nil,1,0.6),Brightness=2.3}},
+    -- Fantasy (10)
+    {id="neon",cat="fantasy",ar="نيون",en="Neon",ic="🌃",cfg={Brightness=1.2,ClockTime=2,ColorCorrection=CC(Color3.fromRGB(0,200,255),1.3,1.5),Bloom={Intensity=1.2}}},
+    {id="purple",cat="fantasy",ar="بنفسجي",en="Purple",ic="💜",cfg={Brightness=2,ColorCorrection=CC(Color3.fromRGB(180,120,255),1,1),Bloom={Intensity=0.7}}},
+    {id="vapor",cat="fantasy",ar="فيبور",en="Vapor",ic="🌴",cfg={Brightness=2.2,ColorCorrection=CC(Color3.fromRGB(255,100,200),1,1.4),Bloom={Intensity=0.9}}},
+    {id="retro80",cat="fantasy",ar="ريترو 80",en="Retro 80",ic="📼",cfg={Brightness=1.8,ColorCorrection=CC(Color3.fromRGB(255,50,180),1.2,1),Bloom={Intensity=0.8}}},
+    {id="aurora",cat="fantasy",ar="الشفق",en="Aurora",ic="🌠",cfg={Brightness=1.5,ColorCorrection=CC(Color3.fromRGB(100,255,200),1,1),Bloom={Intensity=0.8}}},
+    {id="northern",cat="fantasy",ar="أضواء الشمال",en="Northern",ic="✨",cfg={Brightness=1.3,ColorCorrection=CC(Color3.fromRGB(80,255,180),1.2,1),Bloom={Intensity=1}}},
+    {id="magic",cat="fantasy",ar="سحر",en="Magic",ic="🔮",cfg={Brightness=2.2,ColorCorrection=CC(Color3.fromRGB(200,150,255),1,1),Bloom={Intensity=1.1}}},
+    {id="fairy",cat="fantasy",ar="جنيات",en="Fairy",ic="🧚",cfg={Brightness=2.4,ColorCorrection=CC(Color3.fromRGB(255,200,255),0.9,1.3),Bloom={Intensity=0.9}}},
+    {id="wizard",cat="fantasy",ar="ساحر",en="Wizard",ic="🧙",cfg={Brightness=1.8,ColorCorrection=CC(Color3.fromRGB(100,50,200),1.2,1.4),Bloom={Intensity=1}}},
+    {id="galaxy",cat="fantasy",ar="مجرة",en="Galaxy",ic="🌌",cfg={Brightness=1.2,ClockTime=0,ColorCorrection=CC(Color3.fromRGB(150,100,255),1.2,1.5),Bloom={Intensity=1.2}}},
+    -- Colorful (10)
+    {id="pop",cat="colorful",ar="ملوّن",en="Pop",ic="🎊",cfg={ColorCorrection=CC(nil,1.1,1.8),Brightness=2.4}},
+    {id="rainbow",cat="colorful",ar="قوس قزح",en="Rainbow",ic="🌈",cfg={ColorCorrection=CC(nil,1,2),Bloom={Intensity=0.6}}},
+    {id="infrared",cat="colorful",ar="أشعة حمراء",en="Infrared",ic="🔴",cfg={ColorCorrection=CC(Color3.fromRGB(255,50,50),1,1.8)}},
+    {id="xray",cat="colorful",ar="أشعة إكس",en="X-Ray",ic="⚡",cfg={Brightness=3,ColorCorrection=CC(Color3.fromRGB(200,230,255),1.5,1),Bloom={Intensity=1}}},
+    {id="thermal",cat="colorful",ar="حراري",en="Thermal",ic="🔥",cfg={ColorCorrection=CC(Color3.fromRGB(255,100,0),1,2)}},
+    {id="nvision",cat="colorful",ar="رؤية ليلية",en="NVision",ic="🟢",cfg={Brightness=1.5,ColorCorrection=CC(Color3.fromRGB(0,255,100),1,1.8)}},
+    {id="acid",cat="colorful",ar="حمضي",en="Acid",ic="🍄",cfg={ColorCorrection=CC(Color3.fromRGB(180,255,80),1.2,2.2),Bloom={Intensity=1.2}}},
+    {id="toxic",cat="colorful",ar="سام",en="Toxic",ic="☢️",cfg={Brightness=1.8,ColorCorrection=CC(Color3.fromRGB(0,255,50),1,1),Bloom={Intensity=0.9}}},
+    {id="alien",cat="colorful",ar="فضائي",en="Alien",ic="👽",cfg={ColorCorrection=CC(Color3.fromRGB(80,255,120),1,1.5)}},
+    {id="mars",cat="colorful",ar="المريخ",en="Mars",ic="🪐",cfg={Brightness=2,ColorCorrection=CC(Color3.fromRGB(255,120,80),1,1)}},
+    -- Special (10)
+    {id="underwater",cat="special",ar="تحت الماء",en="Underwater",ic="🌊",cfg={Brightness=1.5,Ambient=Color3.fromRGB(50,120,180),ColorCorrection=CC(Color3.fromRGB(100,200,255),1,1),Blur={Size=3}}},
+    {id="volcano",cat="special",ar="بركان",en="Volcano",ic="🌋",cfg={Brightness=1.8,ColorCorrection=CC(Color3.fromRGB(255,100,30),1.2,1.5),Bloom={Intensity=1.2}}},
+    {id="ice",cat="special",ar="جليد",en="Ice",ic="❄️",cfg={Brightness=2.3,ColorCorrection=CC(Color3.fromRGB(200,240,255),1,0.9),Bloom={Intensity=0.5}}},
+    {id="foggy",cat="special",ar="ضبابي",en="Foggy",ic="🌫️",cfg={Brightness=1.8,FogColor=Color3.fromRGB(200,200,210),FogEnd=300,ColorCorrection=CC(nil,1,0.7)}},
+    {id="storm",cat="special",ar="عاصفة",en="Storm",ic="⛈️",cfg={Brightness=0.8,ClockTime=0,FogColor=Color3.fromRGB(60,60,70),FogEnd=500}},
+    {id="rain",cat="special",ar="ممطر",en="Rainy",ic="🌧️",cfg={Brightness=1.5,ColorCorrection=CC(nil,1,0.6),FogColor=Color3.fromRGB(150,160,180),FogEnd=3000}},
+    {id="temple",cat="special",ar="معبد ذهبي",en="Temple",ic="🏛️",cfg={Brightness=2.2,ColorCorrection=CC(Color3.fromRGB(255,220,150),1,1),Bloom={Intensity=0.8}}},
+    {id="moon",cat="special",ar="قمر",en="Moon",ic="🌕",cfg={Brightness=0.8,ClockTime=0,Ambient=Color3.fromRGB(30,40,80),ColorCorrection=CC(Color3.fromRGB(150,180,255),1,1)}},
+    {id="stars",cat="special",ar="نجوم",en="Stars",ic="⭐",cfg={Brightness=0.5,ClockTime=0,ColorCorrection=CC(Color3.fromRGB(200,220,255),1,1),Bloom={Intensity=0.8}}},
+    {id="bluehour",cat="special",ar="ساعة زرقاء",en="Blue Hour",ic="💙",cfg={Brightness=1.5,ClockTime=18,ColorCorrection=CC(Color3.fromRGB(120,150,255),1,1),FogColor=Color3.fromRGB(100,120,180),FogEnd=5000}},
+    -- Nature (10)
+    {id="forest",cat="nature",ar="غابة",en="Forest",ic="🌲",cfg={Brightness=2,Ambient=Color3.fromRGB(60,90,60),ColorCorrection=CC(Color3.fromRGB(150,255,150),1,1.2),Bloom={Intensity=0.4}}},
+    {id="desert",cat="nature",ar="صحراء",en="Desert",ic="🏜️",cfg={Brightness=2.5,ClockTime=14,ColorCorrection=CC(Color3.fromRGB(255,220,150),1,1),FogColor=Color3.fromRGB(230,200,150),FogEnd=8000}},
+    {id="snow",cat="nature",ar="ثلج",en="Snow",ic="🏔️",cfg={Brightness=2.3,ColorCorrection=CC(Color3.fromRGB(230,240,255),0.95,0.8),FogColor=Color3.fromRGB(200,220,255),FogEnd=4000}},
+    {id="autumn",cat="nature",ar="خريف",en="Autumn",ic="🍂",cfg={Brightness=2,ColorCorrection=CC(Color3.fromRGB(255,180,100),1.05,1.2),Bloom={Intensity=0.3}}},
+    {id="spring",cat="nature",ar="ربيع",en="Spring",ic="🌷",cfg={Brightness=2.4,ColorCorrection=CC(Color3.fromRGB(255,220,255),0.95,1.3),Bloom={Intensity=0.3}}},
+    {id="beach",cat="nature",ar="شاطئ",en="Beach",ic="🏖️",cfg={Brightness=2.6,ClockTime=15,ColorCorrection=CC(Color3.fromRGB(255,240,200),1,1.15),Bloom={Intensity=0.4}}},
+    {id="mountain",cat="nature",ar="جبال",en="Mountain",ic="⛰️",cfg={Brightness=2.2,ColorCorrection=CC(Color3.fromRGB(200,220,255),1.05,0.95),FogColor=Color3.fromRGB(180,200,230),FogEnd=6000}},
+    {id="jungle",cat="nature",ar="أدغال",en="Jungle",ic="🌴",cfg={Brightness=1.7,Ambient=Color3.fromRGB(40,70,40),ColorCorrection=CC(Color3.fromRGB(80,255,120),1,1.3),Bloom={Intensity=0.5}}},
+    {id="meadow",cat="nature",ar="مرج",en="Meadow",ic="🌼",cfg={Brightness=2.5,ColorCorrection=CC(Color3.fromRGB(255,255,200),1,1.15),Bloom={Intensity=0.3}}},
+    {id="falls",cat="nature",ar="شلال",en="Falls",ic="💦",cfg={Brightness=2.4,ColorCorrection=CC(Color3.fromRGB(255,220,255),1,1.5),Bloom={Intensity=0.6}}},
+    -- Horror (10)
+    {id="horror",cat="horror",ar="رعب",en="Horror",ic="👻",cfg={Brightness=0.5,ClockTime=0,ColorCorrection=CC(Color3.fromRGB(150,150,180),1.2,0.3),FogColor=Color3.fromRGB(20,20,30),FogEnd=300}},
+    {id="bloodmoon",cat="horror",ar="قمر دموي",en="Blood Moon",ic="🌑",cfg={Brightness=1,ClockTime=0,Ambient=Color3.fromRGB(50,5,5),ColorCorrection=CC(Color3.fromRGB(255,50,50),1.2,1.3),Bloom={Intensity=0.9}}},
+    {id="zombie",cat="horror",ar="زومبي",en="Zombie",ic="🧟",cfg={Brightness=1,ColorCorrection=CC(Color3.fromRGB(100,180,50),1.2,1.4),FogColor=Color3.fromRGB(30,50,20),FogEnd=800}},
+    {id="ghost",cat="horror",ar="شبح",en="Ghost",ic="💀",cfg={Brightness=1.5,ColorCorrection=CC(Color3.fromRGB(200,220,255),0.9,0.2),Blur={Size=2},Bloom={Intensity=0.4}}},
+    {id="vampire",cat="horror",ar="مصاص",en="Vampire",ic="🧛",cfg={Brightness=0.8,ColorCorrection=CC(Color3.fromRGB(255,30,80),1.3,1.2),Bloom={Intensity=0.7}}},
+    {id="hell",cat="horror",ar="جحيم",en="Hell",ic="🔥",cfg={Brightness=1.2,Ambient=Color3.fromRGB(80,10,10),ColorCorrection=CC(Color3.fromRGB(255,80,0),1.4,1.5),Bloom={Intensity=1.3}}},
+    {id="void",cat="horror",ar="فراغ",en="Void",ic="🕳️",cfg={Brightness=0.3,ClockTime=0,Ambient=Color3.fromRGB(0,0,0),ColorCorrection=CC(Color3.fromRGB(80,0,150),1.3,0.5),Bloom={Intensity=0.6}}},
+    {id="glitch",cat="horror",ar="خلل",en="Glitch",ic="📺",cfg={Brightness=1.8,ColorCorrection=CC(Color3.fromRGB(0,255,255),1.4,1.5),Bloom={Intensity=0.5}}},
+    {id="paranormal",cat="horror",ar="خارق",en="Paranormal",ic="🔮",cfg={Brightness=0.7,ColorCorrection=CC(Color3.fromRGB(150,80,255),1.2,1.3),FogColor=Color3.fromRGB(30,20,50),FogEnd=600}},
+    {id="shadow",cat="horror",ar="ظلام",en="Shadow",ic="🌚",cfg={Brightness=0.2,ColorCorrection=CC(Color3.fromRGB(60,60,80),1.5,0.4),FogColor=Color3.fromRGB(10,10,15),FogEnd=400}},
+    -- Anime (10)
+    {id="anime",cat="anime",ar="أنمي",en="Anime",ic="🌸",cfg={Brightness=2.6,ColorCorrection=CC(Color3.fromRGB(255,220,240),1.15,1.5),Bloom={Intensity=0.5}}},
+    {id="manga",cat="anime",ar="مانجا",en="Manga",ic="📖",cfg={Brightness=2.2,ColorCorrection=CC(nil,1.3,0.3)}},
+    {id="studio",cat="anime",ar="استوديو",en="Studio",ic="🎨",cfg={Brightness=2.4,ColorCorrection=CC(Color3.fromRGB(255,240,220),1.1,1.3),Bloom={Intensity=0.4}}},
+    {id="waifu",cat="anime",ar="وايفو",en="Waifu",ic="💕",cfg={Brightness=2.7,ColorCorrection=CC(Color3.fromRGB(255,200,240),1,1.6),Bloom={Intensity=0.6}}},
+    {id="kawaii",cat="anime",ar="كاواي",en="Kawaii",ic="🎀",cfg={Brightness=2.8,ColorCorrection=CC(Color3.fromRGB(255,220,255),0.95,1.7),Bloom={Intensity=0.5}}},
+    {id="sakura",cat="anime",ar="ساكورا",en="Sakura",ic="🌸",cfg={Brightness=2.5,ColorCorrection=CC(Color3.fromRGB(255,180,220),1,1.4),Bloom={Intensity=0.7}}},
+    {id="neontokyo",cat="anime",ar="نيون طوكيو",en="Neon Tokyo",ic="🗼",cfg={Brightness=1.4,ClockTime=22,ColorCorrection=CC(Color3.fromRGB(255,50,200),1.3,1.6),Bloom={Intensity=1.1}}},
+    {id="pastelanim",cat="anime",ar="باستيل أنمي",en="Pastel Anime",ic="🦄",cfg={Brightness=2.5,ColorCorrection=CC(Color3.fromRGB(200,220,255),0.9,1.3),Bloom={Intensity=0.4}}},
+    {id="cellshade",cat="anime",ar="خلوي",en="Cel",ic="✏️",cfg={Brightness=2.4,ColorCorrection=CC(nil,1.25,1.3)}},
+    {id="dreamanim",cat="anime",ar="حالم أنمي",en="Dream Anime",ic="💫",cfg={Brightness=2.3,Blur={Size=1.5},ColorCorrection=CC(Color3.fromRGB(220,180,255),0.9,1.4),Bloom={Intensity=0.7}}},
+    -- Gaming (10)
+    {id="fpsboost",cat="gaming",ar="بوست FPS",en="FPS Boost",ic="🎮",cfg={Brightness=2.5,ColorCorrection=CC(nil,1.3,1.2)}},
+    {id="mc",cat="gaming",ar="ماينكرافت",en="Minecraft",ic="🟩",cfg={Brightness=2.6,ColorCorrection=CC(Color3.fromRGB(200,255,200),1.1,1.3),Bloom={Intensity=0.2}}},
+    {id="robloxclassic",cat="gaming",ar="روبلوكس",en="Roblox",ic="🟥",cfg={Brightness=2.5,ColorCorrection=CC(nil,1.1,1.2)}},
+    {id="pixel",cat="gaming",ar="بكسل",en="Pixel",ic="👾",cfg={Brightness=2.3,ColorCorrection=CC(nil,1.4,1.5)}},
+    {id="voxel",cat="gaming",ar="فوكسل",en="Voxel",ic="🧱",cfg={Brightness=2.4,ColorCorrection=CC(nil,1.2,1.3)}},
+    {id="retrogame",cat="gaming",ar="لعبة قديمة",en="Retro Game",ic="📺",cfg={Brightness=2,ColorCorrection=CC(Color3.fromRGB(255,255,200),1.3,1.4),Bloom={Intensity=0.3}}},
+    {id="arcade",cat="gaming",ar="أركيد",en="Arcade",ic="🕹️",cfg={Brightness=2.1,ColorCorrection=CC(Color3.fromRGB(255,100,255),1.3,1.6),Bloom={Intensity=0.5}}},
+    {id="nintendo",cat="gaming",ar="نينتندو",en="Nintendo",ic="🍄",cfg={Brightness=2.4,ColorCorrection=CC(Color3.fromRGB(255,150,150),1.15,1.4),Bloom={Intensity=0.3}}},
+    {id="playstation",cat="gaming",ar="بلايستيشن",en="PlayStation",ic="🎮",cfg={Brightness=2.2,ColorCorrection=CC(Color3.fromRGB(150,180,255),1.2,1.3),Bloom={Intensity=0.4}}},
+    {id="xbox",cat="gaming",ar="إكس بوكس",en="Xbox",ic="🎯",cfg={Brightness=2.2,ColorCorrection=CC(Color3.fromRGB(100,255,100),1.2,1.3),Bloom={Intensity=0.4}}},
+    -- Urban (10)
+    {id="neoncity",cat="urban",ar="مدينة نيون",en="Neon City",ic="🌆",cfg={Brightness=1.4,ClockTime=21,ColorCorrection=CC(Color3.fromRGB(0,200,255),1.3,1.5),Bloom={Intensity=1}}},
+    {id="tokyonight",cat="urban",ar="طوكيو",en="Tokyo",ic="🗾",cfg={Brightness=1.5,ClockTime=22,ColorCorrection=CC(Color3.fromRGB(255,100,200),1.2,1.5),Bloom={Intensity=0.9}}},
+    {id="cyberpunk",cat="urban",ar="سايبربانك",en="Cyberpunk",ic="🤖",cfg={Brightness=1.3,ClockTime=21,ColorCorrection=CC(Color3.fromRGB(255,50,150),1.4,1.6),Bloom={Intensity=1.1}}},
+    {id="concrete",cat="urban",ar="خرسانة",en="Concrete",ic="🏢",cfg={Brightness=2,ColorCorrection=CC(Color3.fromRGB(180,180,180),1.1,0.6)}},
+    {id="graffiti",cat="urban",ar="جرافيتي",en="Graffiti",ic="🎨",cfg={Brightness=2.2,ColorCorrection=CC(Color3.fromRGB(255,200,100),1.2,1.7),Bloom={Intensity=0.4}}},
+    {id="skyscraper",cat="urban",ar="ناطحات",en="Skyscraper",ic="🌃",cfg={Brightness=2,ClockTime=18,ColorCorrection=CC(Color3.fromRGB(180,200,255),1.1,1.1),Bloom={Intensity=0.3}}},
+    {id="subway",cat="urban",ar="مترو",en="Subway",ic="🚇",cfg={Brightness=1.2,Ambient=Color3.fromRGB(60,60,80),ColorCorrection=CC(Color3.fromRGB(200,180,100),1.2,1.1)}},
+    {id="rooftop",cat="urban",ar="سطح",en="Rooftop",ic="🏙️",cfg={Brightness=2.1,ClockTime=16,ColorCorrection=CC(Color3.fromRGB(255,180,100),1.15,1.15),Bloom={Intensity=0.4}}},
+    {id="streetlamp",cat="urban",ar="مصباح",en="Lamp",ic="💡",cfg={Brightness=1,ClockTime=20,ColorCorrection=CC(Color3.fromRGB(255,200,100),1.3,1.2),Bloom={Intensity=0.7}}},
+    {id="downtown",cat="urban",ar="وسط المدينة",en="Downtown",ic="🏛️",cfg={Brightness=2.2,ClockTime=15,ColorCorrection=CC(Color3.fromRGB(200,200,255),1.1,1.15),Bloom={Intensity=0.3}}},
+    -- Artistic (10)
+    {id="oil",cat="artistic",ar="زيتي",en="Oil",ic="🖼️",cfg={Brightness=2.1,ColorCorrection=CC(Color3.fromRGB(255,220,150),1.1,1.2),Bloom={Intensity=0.3}}},
+    {id="watercolor",cat="artistic",ar="ألوان مائية",en="Watercolor",ic="🎨",cfg={Brightness=2.4,Blur={Size=1},ColorCorrection=CC(Color3.fromRGB(200,220,255),0.9,1.2)}},
+    {id="sketch",cat="artistic",ar="قلم",en="Sketch",ic="✏️",cfg={Brightness=2.2,ColorCorrection=CC(nil,1.3,0.15)}},
+    {id="comic",cat="artistic",ar="كوميك",en="Comic",ic="💥",cfg={Brightness=2.3,ColorCorrection=CC(nil,1.4,1.5),Bloom={Intensity=0.2}}},
+    {id="popart",cat="artistic",ar="بوب آرت",en="Pop Art",ic="🎭",cfg={Brightness=2.4,ColorCorrection=CC(Color3.fromRGB(255,100,200),1.3,1.8)}},
+    {id="impressionist",cat="artistic",ar="انطباعي",en="Impressionist",ic="🌻",cfg={Brightness=2.2,Blur={Size=2},ColorCorrection=CC(Color3.fromRGB(255,230,180),1.05,1.2)}},
+    {id="surreal",cat="artistic",ar="سريالي",en="Surreal",ic="🌀",cfg={Brightness=1.8,ColorCorrection=CC(Color3.fromRGB(180,100,255),1.3,1.4),Bloom={Intensity=0.8}}},
+    {id="minimalist",cat="artistic",ar="بسيط",en="Minimalist",ic="◻️",cfg={Brightness=2.2,ColorCorrection=CC(nil,0.9,0.5)}},
+    {id="graffitiart",cat="artistic",ar="جرافيتي آرت",en="Graffiti Art",ic="🎨",cfg={Brightness=2.2,ColorCorrection=CC(Color3.fromRGB(255,220,100),1.2,1.6),Bloom={Intensity=0.4}}},
+    {id="mosaic",cat="artistic",ar="فسيفساء",en="Mosaic",ic="🔶",cfg={Brightness=2.1,ColorCorrection=CC(nil,1.2,1.3),Bloom={Intensity=0.2}}},
+    -- Elemental (10)
+    {id="fire",cat="elemental",ar="نار",en="Fire",ic="🔥",cfg={Brightness=1.5,ColorCorrection=CC(Color3.fromRGB(255,120,30),1.3,1.5),Bloom={Intensity=1}}},
+    {id="water",cat="elemental",ar="ماء",en="Water",ic="💧",cfg={Brightness=1.8,ColorCorrection=CC(Color3.fromRGB(100,180,255),1.1,1.3),Blur={Size=1}}},
+    {id="earth",cat="elemental",ar="أرض",en="Earth",ic="🌍",cfg={Brightness=2,ColorCorrection=CC(Color3.fromRGB(150,150,100),1.1,1.2)}},
+    {id="air",cat="elemental",ar="هواء",en="Air",ic="💨",cfg={Brightness=2.6,ColorCorrection=CC(Color3.fromRGB(230,230,255),0.95,1.1),FogColor=Color3.fromRGB(220,220,240),FogEnd=6000}},
+    {id="lightning",cat="elemental",ar="برق",en="Lightning",ic="⚡",cfg={Brightness=2.8,ColorCorrection=CC(Color3.fromRGB(200,220,255),1.5,1.4),Bloom={Intensity=0.9}}},
+    {id="ice2",cat="elemental",ar="ثلج 2",en="Ice 2",ic="🧊",cfg={Brightness=2.3,ColorCorrection=CC(Color3.fromRGB(150,220,255),1,1.1),Bloom={Intensity=0.4}}},
+    {id="lava",cat="elemental",ar="حمم",en="Lava",ic="🌋",cfg={Brightness=1.4,Ambient=Color3.fromRGB(80,20,10),ColorCorrection=CC(Color3.fromRGB(255,80,0),1.5,1.6),Bloom={Intensity=1.3}}},
+    {id="storm2",cat="elemental",ar="عاصفة 2",en="Storm 2",ic="⛈️",cfg={Brightness=0.9,ClockTime=0,ColorCorrection=CC(Color3.fromRGB(100,120,180),1.2,0.9),FogColor=Color3.fromRGB(50,60,90),FogEnd=800}},
+    {id="sand",cat="elemental",ar="رمل",en="Sand",ic="🏜️",cfg={Brightness=2.5,ColorCorrection=CC(Color3.fromRGB(255,220,150),1.1,1.2),FogColor=Color3.fromRGB(220,200,150),FogEnd=5000}},
+    {id="void2",cat="elemental",ar="فراغ 2",en="Void 2",ic="🕳️",cfg={Brightness=0.4,ClockTime=0,ColorCorrection=CC(Color3.fromRGB(60,0,120),1.4,0.6),Bloom={Intensity=0.7}}},
+    -- Retro (10)
+    {id="r80s",cat="retro",ar="80",en="80s",ic="📼",cfg={Brightness=1.8,ColorCorrection=CC(Color3.fromRGB(255,50,180),1.3,1.4),Bloom={Intensity=0.8}}},
+    {id="r90s",cat="retro",ar="90",en="90s",ic="💾",cfg={Brightness=2,ColorCorrection=CC(Color3.fromRGB(100,200,255),1.2,1.3),Bloom={Intensity=0.4}}},
+    {id="vhs",cat="retro",ar="VHS",en="VHS",ic="📼",cfg={Brightness=1.9,Blur={Size=2},ColorCorrection=CC(Color3.fromRGB(255,230,180),1.1,0.9)}},
+    {id="crt",cat="retro",ar="CRT",en="CRT",ic="📺",cfg={Brightness=2,ColorCorrection=CC(Color3.fromRGB(200,255,200),1.2,1.4),Bloom={Intensity=0.3}}},
+    {id="cassette",cat="retro",ar="كاسيت",en="Cassette",ic="🎵",cfg={Brightness=2.1,ColorCorrection=CC(Color3.fromRGB(255,220,150),1.1,1.2)}},
+    {id="disco",cat="retro",ar="ديسكو",en="Disco",ic="🪩",cfg={Brightness=2,ColorCorrection=CC(Color3.fromRGB(255,100,255),1.3,1.7),Bloom={Intensity=0.9}}},
+    {id="arcade2",cat="retro",ar="أركيد 2",en="Arcade 2",ic="🎰",cfg={Brightness=2,ColorCorrection=CC(Color3.fromRGB(255,50,100),1.3,1.5),Bloom={Intensity=0.6}}},
+    {id="polaroid",cat="retro",ar="بولارويد",en="Polaroid",ic="📷",cfg={Brightness=2.2,ColorCorrection=CC(Color3.fromRGB(255,230,200),1,0.85)}},
+    {id="vaporwave2",cat="retro",ar="فيبور 2",en="Vaporwave 2",ic="🌴",cfg={Brightness=2.1,ColorCorrection=CC(Color3.fromRGB(200,100,255),1.2,1.5),Bloom={Intensity=0.8}}},
+    {id="synthwave",cat="retro",ar="سينثويف",en="Synthwave",ic="🌆",cfg={Brightness=1.6,ClockTime=22,ColorCorrection=CC(Color3.fromRGB(255,100,200),1.3,1.6),Bloom={Intensity=1}}},
+    -- Mood (10)
+    {id="happy",cat="mood",ar="سعيد",en="Happy",ic="😊",cfg={Brightness=2.8,ColorCorrection=CC(Color3.fromRGB(255,255,200),1,1.4),Bloom={Intensity=0.4}}},
+    {id="sad",cat="mood",ar="حزين",en="Sad",ic="😢",cfg={Brightness=1.5,ColorCorrection=CC(Color3.fromRGB(100,120,180),1,0.6),FogColor=Color3.fromRGB(80,100,140),FogEnd=4000}},
+    {id="angry",cat="mood",ar="غاضب",en="Angry",ic="😠",cfg={Brightness=1.8,ColorCorrection=CC(Color3.fromRGB(255,50,50),1.5,1.4),Bloom={Intensity=0.6}}},
+    {id="calm",cat="mood",ar="هادئ",en="Calm",ic="😌",cfg={Brightness=2.3,ColorCorrection=CC(Color3.fromRGB(200,230,255),0.95,1)}},
+    {id="energetic",cat="mood",ar="نشيط",en="Energetic",ic="⚡",cfg={Brightness=2.6,ColorCorrection=CC(nil,1.3,1.5),Bloom={Intensity=0.4}}},
+    {id="romantic",cat="mood",ar="رومانسي",en="Romantic",ic="💗",cfg={Brightness=2.3,ColorCorrection=CC(Color3.fromRGB(255,180,220),0.95,1.4),Bloom={Intensity=0.5}}},
+    {id="nostalgic",cat="mood",ar="حنين",en="Nostalgic",ic="📻",cfg={Brightness=2,ColorCorrection=CC(Color3.fromRGB(255,220,180),1,0.85)}},
+    {id="melancholy",cat="mood",ar="كآبة",en="Melancholy",ic="🌧️",cfg={Brightness=1.4,ColorCorrection=CC(Color3.fromRGB(120,140,180),1,0.5),FogColor=Color3.fromRGB(70,80,110),FogEnd=3000}},
+    {id="hopeful",cat="mood",ar="أمل",en="Hopeful",ic="🌅",cfg={Brightness=2.4,ColorCorrection=CC(Color3.fromRGB(255,230,180),1,1.2),Bloom={Intensity=0.5}}},
+    {id="dreamy2",cat="mood",ar="حالم 2",en="Dreamy 2",ic="💫",cfg={Brightness=2.3,Blur={Size=2},ColorCorrection=CC(Color3.fromRGB(220,200,255),0.85,1.2),Bloom={Intensity=0.7}}},
+    -- SciFi (10)
+    {id="hologram",cat="scifi",ar="هولوغرام",en="Hologram",ic="👤",cfg={Brightness=2,ColorCorrection=CC(Color3.fromRGB(0,255,255),1.4,1.6),Bloom={Intensity=1}}},
+    {id="matrix",cat="scifi",ar="ماتريكس",en="Matrix",ic="🟢",cfg={Brightness=1.5,ColorCorrection=CC(Color3.fromRGB(0,255,0),1.5,1.6),Bloom={Intensity=0.8}}},
+    {id="terminator",cat="scifi",ar="تيرميناتور",en="Terminator",ic="🤖",cfg={Brightness=1.6,ColorCorrection=CC(Color3.fromRGB(255,100,50),1.4,1.2)}},
+    {id="starwars",cat="scifi",ar="ستار وورز",en="Star Wars",ic="⭐",cfg={Brightness=2,ColorCorrection=CC(Color3.fromRGB(255,240,180),1.2,1.2),Bloom={Intensity=0.5}}},
+    {id="startrek",cat="scifi",ar="ستار تريك",en="Star Trek",ic="🚀",cfg={Brightness=2.1,ColorCorrection=CC(Color3.fromRGB(180,200,255),1.1,1.2),Bloom={Intensity=0.4}}},
+    {id="futuristic",cat="scifi",ar="مستقبلي",en="Futuristic",ic="🌐",cfg={Brightness=2.2,ColorCorrection=CC(Color3.fromRGB(180,220,255),1.2,1.3),Bloom={Intensity=0.6}}},
+    {id="alientech",cat="scifi",ar="تقنية فضائية",en="Alien Tech",ic="👽",cfg={Brightness=1.8,ColorCorrection=CC(Color3.fromRGB(100,255,180),1.3,1.4),Bloom={Intensity=0.9}}},
+    {id="cyber",cat="scifi",ar="سيبر",en="Cyber",ic="💻",cfg={Brightness=1.5,ClockTime=21,ColorCorrection=CC(Color3.fromRGB(255,50,200),1.4,1.5),Bloom={Intensity=1}}},
+    {id="spacestation",cat="scifi",ar="محطة فضاء",en="Space Station",ic="🛰️",cfg={Brightness=1.8,ColorCorrection=CC(Color3.fromRGB(200,200,255),1.1,1.1),Bloom={Intensity=0.4}}},
+    {id="wormhole",cat="scifi",ar="ثقب دودي",en="Wormhole",ic="🌀",cfg={Brightness=1.2,ColorCorrection=CC(Color3.fromRGB(200,100,255),1.4,1.6),Bloom={Intensity=1.2}}},
+}
+local function SL(s) return getgenv().Y3Z.Language=="ar" and s.ar or s.en end
+
+-- ============ المساعدات ============
+local function MakeDraggable(frame,handle)
+    handle=handle or frame
+    local drag,sp,sm
+    handle.InputBegan:Connect(function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+            drag=true; sp=frame.Position; sm=input.Position
+        end
+    end)
+    UIS.InputChanged:Connect(function(input)
+        if drag and (input.UserInputType==Enum.UserInputType.MouseMovement or input.UserInputType==Enum.UserInputType.Touch) then
+            local d=input.Position-sm
+            frame.Position=UDim2.new(sp.X.Scale,sp.X.Offset+d.X,sp.Y.Scale,sp.Y.Offset+d.Y)
+        end
+    end)
+    UIS.InputEnded:Connect(function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then drag=false end
+    end)
+end
+local function Hover(btn,n,h)
+    btn.MouseEnter:Connect(function() TweenService:Create(btn,TweenInfo.new(0.15),{BackgroundColor3=h}):Play() end)
+    btn.MouseLeave:Connect(function() TweenService:Create(btn,TweenInfo.new(0.15),{BackgroundColor3=n}):Play() end)
+end
+
+-- ============ ترحيب ============
+local function ShowWelcome()
+    local gui=Instance.new("ScreenGui"); gui.Name="y3z_Wel"; gui.Parent=UIParent
+    gui.ResetOnSpawn=false; gui.IgnoreGuiInset=true; gui.DisplayOrder=999
+    local toast=Instance.new("Frame")
+    toast.Size=UDim2.new(0,400,0,92); toast.Position=UDim2.new(0.5,-200,0,-120)
+    toast.BackgroundColor3=BG2; toast.BorderSizePixel=0; toast.Parent=gui
+    local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,14); c.Parent=toast
+    local s=Instance.new("UIStroke"); s.Color=WHT; s.Thickness=1.5; s.Transparency=0.15; s.Parent=toast
+    local bar=Instance.new("Frame"); bar.Size=UDim2.new(1,0,0,3); bar.BackgroundColor3=WHT
+    bar.BorderSizePixel=0; bar.Parent=toast
+    local bc=Instance.new("UICorner"); bc.CornerRadius=UDim.new(0,14); bc.Parent=bar
+    local bg=Instance.new("UIGradient")
+    bg.Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,1),NumberSequenceKeypoint.new(0.5,0),NumberSequenceKeypoint.new(1,1)})
+    bg.Parent=bar
+    local ic=Instance.new("TextLabel")
+    ic.Size=UDim2.new(0,60,0,60); ic.Position=UDim2.new(0,14,0,18)
+    ic.BackgroundColor3=BG3; ic.Text="✨"; ic.TextColor3=WHT; ic.TextSize=28
+    ic.Font=Enum.Font.GothamBold; ic.BorderSizePixel=0; ic.Parent=toast
+    local icc=Instance.new("UICorner"); icc.CornerRadius=UDim.new(0,12); icc.Parent=ic
+    local t=Instance.new("TextLabel")
+    t.Size=UDim2.new(1,-95,0,24); t.Position=UDim2.new(0,84,0,20)
+    t.BackgroundTransparency=1; t.Text=T("welcome"); t.TextColor3=WHT; t.TextSize=16
+    t.Font=Enum.Font.GothamBold; t.TextXAlignment=Enum.TextXAlignment.Right; t.Parent=toast
+    local sub=Instance.new("TextLabel")
+    sub.Size=UDim2.new(1,-95,0,20); sub.Position=UDim2.new(0,84,0,46)
+    sub.BackgroundTransparency=1; sub.Text=T("welcomeSub").." · "..device.Type
+    sub.TextColor3=FG2; sub.TextSize=12; sub.Font=Enum.Font.Gotham
+    sub.TextXAlignment=Enum.TextXAlignment.Right; sub.Parent=toast
+    TweenService:Create(toast,TweenInfo.new(0.7,Enum.EasingStyle.Back,Enum.EasingDirection.Out),{Position=UDim2.new(0.5,-200,0,24)}):Play()
+    task.delay(4.5,function()
+        if toast.Parent then
+            TweenService:Create(toast,TweenInfo.new(0.5,Enum.EasingStyle.Back,Enum.EasingDirection.In),{Position=UDim2.new(0.5,-200,0,-120)}):Play()
+            task.wait(0.6); gui:Destroy()
+        end
+    end)
+end
+
+-- ============ اختيار اللغة ============
+local function ShowLanguage()
+    local gui=Instance.new("ScreenGui"); gui.Name="y3z_Lang"; gui.Parent=UIParent
+    gui.ResetOnSpawn=false; gui.IgnoreGuiInset=true; gui.DisplayOrder=998
+    local ov=Instance.new("Frame"); ov.Size=UDim2.new(1,0,1,0); ov.BackgroundColor3=BLK
+    ov.BackgroundTransparency=0.35; ov.BorderSizePixel=0; ov.Parent=gui
+    local pop=Instance.new("Frame"); pop.Size=UDim2.new(0,360,0,250); pop.Position=UDim2.new(0.5,-180,0.5,-125)
+    pop.BackgroundColor3=BG1; pop.BorderSizePixel=0; pop.Parent=gui
+    local pc=Instance.new("UICorner"); pc.CornerRadius=UDim.new(0,16); pc.Parent=pop
+    local ps=Instance.new("UIStroke"); ps.Color=WHT; ps.Thickness=1.5; ps.Transparency=0.15; ps.Parent=pop
+    local t=Instance.new("TextLabel"); t.Size=UDim2.new(1,0,0,44); t.Position=UDim2.new(0,0,0,20)
+    t.BackgroundTransparency=1; t.Text="y3z script"; t.TextColor3=WHT; t.TextSize=30
+    t.Font=Enum.Font.GothamBold; t.Parent=pop
+    local sub=Instance.new("TextLabel"); sub.Size=UDim2.new(1,0,0,20); sub.Position=UDim2.new(0,0,0,66)
+    sub.BackgroundTransparency=1; sub.Text="Select Language · اختر اللغة"
+    sub.TextColor3=FG3; sub.TextSize=12; sub.Font=Enum.Font.Gotham; sub.Parent=pop
+    local function mk(txt,y)
+        local b=Instance.new("TextButton")
+        b.Size=UDim2.new(1,-44,0,46); b.Position=UDim2.new(0,22,0,y)
+        b.BackgroundColor3=BG3; b.Text=txt; b.TextColor3=WHT; b.TextSize=15
+        b.Font=Enum.Font.GothamBold; b.BorderSizePixel=0; b.Parent=pop
+        local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,10); c.Parent=b
+        local s=Instance.new("UIStroke"); s.Color=BRD; s.Thickness=1; s.Parent=b
+        Hover(b,BG3,BG5); return b
+    end
+    mk("🇸🇦 العربية",110).MouseButton1Click:Connect(function()
+        getgenv().Y3Z.Language="ar"; gui:Destroy(); task.wait(0.1); ShowDevice()
+    end)
+    mk("🇬🇧 English",168).MouseButton1Click:Connect(function()
+        getgenv().Y3Z.Language="en"; gui:Destroy(); task.wait(0.1); ShowDevice()
+    end)
+end
+
+-- ============ اختيار الجهاز ============
+function ShowDevice()
+    local gui=Instance.new("ScreenGui"); gui.Name="y3z_Dev"; gui.Parent=UIParent
+    gui.ResetOnSpawn=false; gui.IgnoreGuiInset=true; gui.DisplayOrder=997
+    local ov=Instance.new("Frame"); ov.Size=UDim2.new(1,0,1,0); ov.BackgroundColor3=BLK
+    ov.BackgroundTransparency=0.35; ov.BorderSizePixel=0; ov.Parent=gui
+    local pop=Instance.new("Frame"); pop.Size=UDim2.new(0,400,0,320); pop.Position=UDim2.new(0.5,-200,0.5,-160)
+    pop.BackgroundColor3=BG1; pop.BorderSizePixel=0; pop.Parent=gui
+    local pc=Instance.new("UICorner"); pc.CornerRadius=UDim.new(0,16); pc.Parent=pop
+    local ps=Instance.new("UIStroke"); ps.Color=WHT; ps.Thickness=1.5; ps.Transparency=0.15; ps.Parent=pop
+    local t=Instance.new("TextLabel"); t.Size=UDim2.new(1,0,0,36); t.Position=UDim2.new(0,0,0,16)
+    t.BackgroundTransparency=1; t.Text=T("detectDevice"); t.TextColor3=WHT; t.TextSize=20
+    t.Font=Enum.Font.GothamBold; t.Parent=pop
+    local detect=Instance.new("TextLabel"); detect.Size=UDim2.new(1,0,0,24); detect.Position=UDim2.new(0,0,0,54)
+    detect.BackgroundTransparency=1; detect.Text="🎯 "..device.Type; detect.TextColor3=WHT
+    detect.TextSize=14; detect.Font=Enum.Font.GothamBold; detect.Parent=pop
+    local selected=device.Type
+    local btns={}
+    local devs={{id="PC",ic="💻"},{id="Mobile",ic="📱"},{id="Tablet",ic="📱"},{id="Console",ic="🎮"}}
+    local function refresh()
+        for id,b in pairs(btns) do
+            if id==selected then b.BackgroundColor3=WHT; b.TextColor3=BLK
+            else b.BackgroundColor3=BG3; b.TextColor3=WHT end
+        end
+    end
+    for i,d in ipairs(devs) do
+        local b=Instance.new("TextButton")
+        local x=20+((i-1)%2)*185; local y=110+math.floor((i-1)/2)*50
+        b.Size=UDim2.new(0,175,0,42); b.Position=UDim2.new(0,x,0,y)
+        b.BackgroundColor3=BG3; b.Text=d.ic.." "..d.id; b.TextColor3=WHT
+        b.TextSize=13; b.Font=Enum.Font.GothamBold; b.BorderSizePixel=0; b.Parent=pop
+        local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,10); c.Parent=b
+        local s=Instance.new("UIStroke"); s.Color=BRD; s.Thickness=1; s.Parent=b
+        btns[d.id]=b
+        b.MouseButton1Click:Connect(function() selected=d.id; refresh() end)
+    end
+    refresh()
+    local confirm=Instance.new("TextButton")
+    confirm.Size=UDim2.new(1,-44,0,44); confirm.Position=UDim2.new(0,22,0,215)
+    confirm.BackgroundColor3=WHT; confirm.Text=T("confirm"); confirm.TextColor3=BLK
+    confirm.TextSize=15; confirm.Font=Enum.Font.GothamBold; confirm.BorderSizePixel=0; confirm.Parent=pop
+    local cc2=Instance.new("UICorner"); cc2.CornerRadius=UDim.new(0,10); cc2.Parent=confirm
+    local auto=Instance.new("TextButton")
+    auto.Size=UDim2.new(1,-44,0,40); auto.Position=UDim2.new(0,22,0,265)
+    auto.BackgroundColor3=BG3; auto.Text="🔄 Auto-detect"; auto.TextColor3=WHT
+    auto.TextSize=12; auto.Font=Enum.Font.GothamBold; auto.BorderSizePixel=0; auto.Parent=pop
+    local ac=Instance.new("UICorner"); ac.CornerRadius=UDim.new(0,10); ac.Parent=auto
+    Hover(auto,BG3,BG5)
+    auto.MouseButton1Click:Connect(function()
+        detectDevice(); selected=device.Type; refresh(); detect.Text="🎯 "..device.Type
+    end)
+    confirm.MouseButton1Click:Connect(function()
+        device.Type=selected
+        device.IsTouch=(selected=="Mobile" or selected=="Tablet")
+        getgenv().Y3Z.Device=selected
+        gui:Destroy(); task.wait(0.1); StartMain()
+    end)
+end
+
+-- ============ الواجهة الرئيسية ============
+function StartMain()
+    local SG=Instance.new("ScreenGui"); SG.Name="y3z_UI"; SG.Parent=UIParent
+    SG.ResetOnSpawn=false; SG.ZIndexBehavior=Enum.ZIndexBehavior.Sibling; SG.DisplayOrder=1000
+
+    local Main
+
+    -- مربع y3z
+    local Float=Instance.new("TextButton")
+    Float.Name="y3z_Float"; Float.Size=UDim2.new(0,72,0,72); Float.Position=UDim2.new(0,22,0,22)
+    Float.BackgroundColor3=BG1; Float.Text="y3z"; Float.TextColor3=WHT; Float.TextSize=15
+    Float.Font=Enum.Font.GothamBold; Float.BorderSizePixel=0; Float.Parent=SG
+    local fc=Instance.new("UICorner"); fc.CornerRadius=UDim.new(0,16); fc.Parent=Float
+    local fs=Instance.new("UIStroke"); fs.Color=WHT; fs.Thickness=2; fs.Parent=Float
+    local fg=Instance.new("UIGradient")
+    fg.Color=ColorSequence.new({ColorSequenceKeypoint.new(0,Color3.fromRGB(45,45,45)),ColorSequenceKeypoint.new(1,Color3.fromRGB(12,12,12))})
+    fg.Rotation=45; fg.Parent=Float
+    task.spawn(function()
+        while Float.Parent do
+            pcall(function() TweenService:Create(fs,TweenInfo.new(1.6),{Transparency=0.7}):Play() end)
+            task.wait(1.6)
+            pcall(function() TweenService:Create(fs,TweenInfo.new(1.6),{Transparency=0}):Play() end)
+            task.wait(1.6)
+        end
+    end)
+    local dragF,spF,smF,dragDist=false,nil,nil,0
+    Float.InputBegan:Connect(function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+            dragF=true; dragDist=0; spF=Float.Position; smF=input.Position
+        end
+    end)
+    UIS.InputChanged:Connect(function(input)
+        if dragF and (input.UserInputType==Enum.UserInputType.MouseMovement or input.UserInputType==Enum.UserInputType.Touch) then
+            local d=input.Position-smF
+            dragDist=math.sqrt(d.X*d.X+d.Y*d.Y)
+            Float.Position=UDim2.new(spF.X.Scale,spF.X.Offset+d.X,spF.Y.Scale,spF.Y.Offset+d.Y)
+        end
+    end)
+    UIS.InputEnded:Connect(function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+            if dragF and dragDist<10 and Main then Main.Visible=not Main.Visible end
+            dragF=false
+        end
+    end)
+
+    -- الإطار الرئيسي
+    Main=Instance.new("Frame")
+    local bW,bH=540,500
+    if device.Type=="Mobile" then bW,bH=480,440
+    elseif device.Type=="Tablet" then bW,bH=580,520
+    elseif device.Type=="Console" then bW,bH=620,560 end
+    Main.Size=UDim2.new(0,bW,0,bH); Main.Position=UDim2.new(0.5,-bW/2,0.5,-bH/2)
+    Main.BackgroundColor3=BG1; Main.BorderSizePixel=0; Main.ClipsDescendants=true; Main.Parent=SG
+    local mc=Instance.new("UICorner"); mc.CornerRadius=UDim.new(0,14); mc.Parent=Main
+    local ms=Instance.new("UIStroke"); ms.Color=WHT; ms.Thickness=1.5; ms.Transparency=0.35; ms.Parent=Main
+    local mg=Instance.new("UIGradient")
+    mg.Color=ColorSequence.new({ColorSequenceKeypoint.new(0,Color3.fromRGB(22,22,22)),ColorSequenceKeypoint.new(1,Color3.fromRGB(6,6,6))})
+    mg.Rotation=90; mg.Parent=Main
+
+    local TB=Instance.new("Frame"); TB.Size=UDim2.new(1,0,0,50); TB.BackgroundColor3=BG2
+    TB.BorderSizePixel=0; TB.Parent=Main
+    local tbc=Instance.new("UICorner"); tbc.CornerRadius=UDim.new(0,14); tbc.Parent=TB
+    MakeDraggable(Main,TB)
+    local deco=Instance.new("Frame"); deco.Size=UDim2.new(1,0,0,2); deco.BackgroundColor3=WHT
+    deco.BorderSizePixel=0; deco.Parent=Main
+    local dg=Instance.new("UIGradient")
+    dg.Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,1),NumberSequenceKeypoint.new(0.5,0),NumberSequenceKeypoint.new(1,1)})
+    dg.Parent=deco
+    local Title=Instance.new("TextLabel")
+    Title.Size=UDim2.new(1,-110,1,0); Title.Position=UDim2.new(0,16,0,0)
+    Title.BackgroundTransparency=1; Title.Text="y3z script"; Title.TextColor3=WHT
+    Title.TextSize=22; Title.Font=Enum.Font.GothamBold
+    Title.TextXAlignment=Enum.TextXAlignment.Left; Title.Parent=TB
+    local verB=Instance.new("TextLabel")
+    verB.Size=UDim2.new(0,60,0,20); verB.Position=UDim2.new(0,118,0,15)
+    verB.BackgroundColor3=BG3; verB.Text="v5.1"; verB.TextColor3=FG2
+    verB.TextSize=10; verB.Font=Enum.Font.GothamBold; verB.BorderSizePixel=0; verB.Parent=TB
+    local vbc=Instance.new("UICorner"); vbc.CornerRadius=UDim.new(0,4); vbc.Parent=verB
+    local devB=Instance.new("TextLabel")
+    devB.Size=UDim2.new(0,70,0,20); devB.Position=UDim2.new(0,182,0,15)
+    devB.BackgroundColor3=BG3; devB.Text=device.Type; devB.TextColor3=FG2
+    devB.TextSize=10; devB.Font=Enum.Font.GothamBold; devB.BorderSizePixel=0; devB.Parent=TB
+    local dbc=Instance.new("UICorner"); dbc.CornerRadius=UDim.new(0,4); dbc.Parent=devB
+    local SB=Instance.new("TextButton")
+    SB.Size=UDim2.new(0,34,0,34); SB.Position=UDim2.new(1,-46,0,8)
+    SB.BackgroundColor3=BG3; SB.Text="⚙"; SB.TextColor3=WHT; SB.TextSize=17
+    SB.Font=Enum.Font.GothamBold; SB.BorderSizePixel=0; SB.Parent=TB
+    local sbc=Instance.new("UICorner"); sbc.CornerRadius=UDim.new(0,8); sbc.Parent=SB
+    Hover(SB,BG3,BG5)
+
+    local StatusBar=Instance.new("Frame")
+    StatusBar.Size=UDim2.new(1,-16,0,28); StatusBar.Position=UDim2.new(0,8,0,56)
+    StatusBar.BackgroundColor3=BG2; StatusBar.BorderSizePixel=0; StatusBar.Parent=Main
+    local sbC=Instance.new("UICorner"); sbC.CornerRadius=UDim.new(0,6); sbC.Parent=StatusBar
+    local statusText=Instance.new("TextLabel")
+    statusText.Size=UDim2.new(1,-10,1,0); statusText.Position=UDim2.new(0,8,0,0)
+    statusText.BackgroundTransparency=1; statusText.TextColor3=FG2; statusText.TextSize=11
+    statusText.Font=Enum.Font.GothamMedium; statusText.TextXAlignment=Enum.TextXAlignment.Left
+    statusText.TextTruncate=Enum.TextTruncate.AtEnd; statusText.Parent=StatusBar
+    local fpsCount,fpsLast,currentFPS=0,tick(),60
+    RunService.Heartbeat:Connect(function()
+        fpsCount=fpsCount+1
+        if tick()-fpsLast>=1 then currentFPS=fpsCount; fpsCount=0; fpsLast=tick() end
+    end)
+
+    local TabBar=Instance.new("Frame")
+    TabBar.Size=UDim2.new(1,0,0,42); TabBar.Position=UDim2.new(0,0,0,90)
+    TabBar.BackgroundColor3=BG2; TabBar.BorderSizePixel=0; TabBar.Parent=Main
+    local tbl=Instance.new("UIListLayout")
+    tbl.FillDirection=Enum.FillDirection.Horizontal; tbl.Padding=UDim.new(0,4)
+    tbl.VerticalAlignment=Enum.VerticalAlignment.Center
+    tbl.HorizontalAlignment=Enum.HorizontalAlignment.Center; tbl.Parent=TabBar
+    local Content=Instance.new("Frame")
+    Content.Size=UDim2.new(1,-16,1,-142); Content.Position=UDim2.new(0,8,0,138)
+    Content.BackgroundTransparency=1; Content.Parent=Main
+
+    local function updateStatus(name)
+        local an=name or T("none")
+        local ms2 = getgenv().Y3Z.MultiSelect and " · 🔀 "..T("multiOn") or ""
+        statusText.Text="📋 "..T("countLabel")..": "..tostring(#S).." · 🎬 "..T("activeLabel")..": "..an.." · 🖥️ FPS: "..tostring(currentFPS)..ms2
+    end
+
+    local tabNames=T("tabs")
+    local tabs={}
+    local function mkPage()
+        local f=Instance.new("Frame"); f.Size=UDim2.new(1,0,1,0)
+        f.BackgroundTransparency=1; f.Visible=false; f.Parent=Content
+        return f
+    end
+    local function setActiveTab(i)
+        for j,d in pairs(tabs) do
+            if j==i then d.btn.BackgroundColor3=WHT; d.btn.TextColor3=BLK; d.page.Visible=true
+            else d.btn.BackgroundColor3=BG3; d.btn.TextColor3=FG2; d.page.Visible=false end
+        end
+        if tabs[i] and tabs[i].onActivate then tabs[i].onActivate() end
+    end
+    for i,name in ipairs(tabNames) do
+        local btn=Instance.new("TextButton")
+        local w=80; if device.Type=="Mobile" then w=74 end
+        btn.Size=UDim2.new(0,w,0,30); btn.BackgroundColor3=BG3
+        btn.Text=name; btn.TextColor3=FG2; btn.TextSize=11
+        btn.Font=Enum.Font.GothamBold; btn.BorderSizePixel=0; btn.Parent=TabBar
+        local bc=Instance.new("UICorner"); bc.CornerRadius=UDim.new(0,8); bc.Parent=btn
+        tabs[i]={btn=btn,page=mkPage()}
+        btn.MouseButton1Click:Connect(function() setActiveTab(i) end)
+    end
+
+    -- ===== تاب 1: الشيدرات =====
+    local refs={}
+    local shPage=tabs[1].page
+    local function UpdateRow(s)
+        local r=refs[s.id]; if not r then return end
+        local st=getgenv().Y3Z.ShaderStates[s.id]
+        r.counter.Text=string.format("%.2fx",st.intensity)
+        if st.enabled then
+            r.btn.Text="✓ "..T("active"); r.btn.BackgroundColor3=WHT; r.btn.TextColor3=BLK
+            r.name.TextColor3=WHT; r.row.BackgroundColor3=BG4; r.ind.BackgroundColor3=WHT
+        else
+            r.btn.Text=T("enable"); r.btn.BackgroundColor3=BG3; r.btn.TextColor3=WHT
+            r.name.TextColor3=FG2; r.row.BackgroundColor3=BG2; r.ind.BackgroundColor3=BG5
+        end
+        local isFav=false
+        for _,f in ipairs(getgenv().Y3Z.Favorites) do if f==s.id then isFav=true; break end end
+        r.star.Text=isFav and "★" or "☆"; r.star.TextColor3=isFav and WHT or FG3
+        -- حساب النشط
+        local cur=getgenv().Y3Z.ActiveShader
+        if getgenv().Y3Z.MultiSelect then
+            local names={}
+            for _,x in ipairs(S) do
+                if getgenv().Y3Z.ShaderStates[x.id].enabled then table.insert(names, SL(x)) end
+            end
+            if #names>0 then updateStatus(table.concat(names, " + ")) else updateStatus(T("none")) end
+        else
+            local an=T("none")
+            if cur then for _,x in ipairs(S) do if x.id==cur then an=SL(x); break end end end
+            updateStatus(an)
+        end
+    end
+    local function ToggleShader(s)
+        local st=getgenv().Y3Z.ShaderStates[s.id]
+        if not getgenv().Y3Z.MultiSelect then
+            -- فردي
+            local cur=getgenv().Y3Z.ActiveShader
+            if cur and cur~=s.id then
+                getgenv().Y3Z.ShaderStates[cur].enabled=false
+                for _,x in ipairs(S) do if x.id==cur then UpdateRow(x); break end end
+            end
+            st.enabled=not st.enabled
+            if st.enabled then getgenv().Y3Z.ActiveShader=s.id
+            else getgenv().Y3Z.ActiveShader=nil end
+        else
+            -- متعدد
+            st.enabled=not st.enabled
+            if st.enabled then
+                if not getgenv().Y3Z.ActiveShader then getgenv().Y3Z.ActiveShader=s.id end
+            else
+                if getgenv().Y3Z.ActiveShader==s.id then
+                    getgenv().Y3Z.ActiveShader=nil
+                    for _,x in ipairs(S) do
+                        if getgenv().Y3Z.ShaderStates[x.id].enabled then
+                            getgenv().Y3Z.ActiveShader=x.id; break
+                        end
+                    end
+                end
+            end
+        end
+        ApplyAllActiveShaders()
+        UpdateRow(s)
+    end
+
+    local function CreateShaderRow(s,parent,orderIdx)
+        getgenv().Y3Z.ShaderStates[s.id]=getgenv().Y3Z.ShaderStates[s.id] or {enabled=false,intensity=1.0}
+        local row=Instance.new("Frame")
+        local h=device.IsTouch and 44 or 38
+        row.Size=UDim2.new(1,-8,0,h); row.BackgroundColor3=BG2
+        row.BorderSizePixel=0; row.LayoutOrder=orderIdx; row.Parent=parent
+        local rc=Instance.new("UICorner"); rc.CornerRadius=UDim.new(0,8); rc.Parent=row
+        local ind=Instance.new("Frame")
+        ind.Size=UDim2.new(0,3,0,20); ind.Position=UDim2.new(0,4,0,(h-20)/2)
+        ind.BackgroundColor3=BG5; ind.BorderSizePixel=0; ind.Parent=row
+        local ic2=Instance.new("UICorner"); ic2.CornerRadius=UDim.new(0,2); ic2.Parent=ind
+        local star=Instance.new("TextButton")
+        star.Size=UDim2.new(0,22,0,22); star.Position=UDim2.new(0,10,0,(h-22)/2)
+        star.BackgroundTransparency=1; star.Text="☆"; star.TextColor3=FG3
+        star.TextSize=14; star.Font=Enum.Font.GothamBold; star.BorderSizePixel=0; star.Parent=row
+        local ic=Instance.new("TextLabel")
+        ic.Size=UDim2.new(0,22,1,0); ic.Position=UDim2.new(0,32,0,0)
+        ic.BackgroundTransparency=1; ic.Text=s.ic; ic.TextSize=14
+        ic.Font=Enum.Font.GothamBold; ic.Parent=row
+        local name=Instance.new("TextLabel")
+        name.Size=UDim2.new(1,-230,1,0); name.Position=UDim2.new(0,56,0,0)
+        name.BackgroundTransparency=1; name.Text=SL(s); name.TextColor3=FG2
+        name.TextSize=12; name.Font=Enum.Font.GothamMedium
+        name.TextXAlignment=Enum.TextXAlignment.Left
+        name.TextTruncate=Enum.TextTruncate.AtEnd; name.Parent=row
+        local cW=device.IsTouch and 60 or 54
+        local counter=Instance.new("TextLabel")
+        counter.Size=UDim2.new(0,cW,0,24); counter.Position=UDim2.new(1,-210,0,(h-24)/2)
+        counter.BackgroundColor3=BG3; counter.Text="1.00x"; counter.TextColor3=WHT
+        counter.TextSize=11; counter.Font=Enum.Font.GothamBold; counter.BorderSizePixel=0; counter.Parent=row
+        local ccC=Instance.new("UICorner"); ccC.CornerRadius=UDim.new(0,5); ccC.Parent=counter
+        local bS=device.IsTouch and 28 or 24
+        local minus=Instance.new("TextButton")
+        minus.Size=UDim2.new(0,bS,0,bS); minus.Position=UDim2.new(1,-150,0,(h-bS)/2)
+        minus.BackgroundColor3=BG4; minus.Text="−"; minus.TextColor3=WHT
+        minus.TextSize=15; minus.Font=Enum.Font.GothamBold; minus.BorderSizePixel=0; minus.Parent=row
+        local mnc=Instance.new("UICorner"); mnc.CornerRadius=UDim.new(0,5); mnc.Parent=minus
+        Hover(minus,BG4,BG5)
+        local plus=Instance.new("TextButton")
+        plus.Size=UDim2.new(0,bS,0,bS); plus.Position=UDim2.new(1,-122,0,(h-bS)/2)
+        plus.BackgroundColor3=BG4; plus.Text="+"; plus.TextColor3=WHT
+        plus.TextSize=15; plus.Font=Enum.Font.GothamBold; plus.BorderSizePixel=0; plus.Parent=row
+        local pnc=Instance.new("UICorner"); pnc.CornerRadius=UDim.new(0,5); pnc.Parent=plus
+        Hover(plus,BG4,BG5)
+        local enable=Instance.new("TextButton")
+        enable.Size=UDim2.new(0,80,0,bS); enable.Position=UDim2.new(1,-94,0,(h-bS)/2)
+        enable.BackgroundColor3=BG3; enable.Text=T("enable"); enable.TextColor3=WHT
+        enable.TextSize=11; enable.Font=Enum.Font.GothamBold; enable.BorderSizePixel=0; enable.Parent=row
+        local ec=Instance.new("UICorner"); ec.CornerRadius=UDim.new(0,5); ec.Parent=enable
+
+        refs[s.id]={row=row,counter=counter,btn=enable,name=name,ind=ind,star=star}
+        plus.MouseButton1Click:Connect(function()
+            local st=getgenv().Y3Z.ShaderStates[s.id]
+            st.intensity=math.min(3.0,st.intensity+0.25)
+            if st.enabled then ApplyAllActiveShaders() end
+            UpdateRow(s)
+        end)
+        minus.MouseButton1Click:Connect(function()
+            local st=getgenv().Y3Z.ShaderStates[s.id]
+            st.intensity=math.max(0.25,st.intensity-0.25)
+            if st.enabled then ApplyAllActiveShaders() end
+            UpdateRow(s)
+        end)
+        enable.MouseButton1Click:Connect(function() ToggleShader(s) end)
+        star.MouseButton1Click:Connect(function()
+            local f=getgenv().Y3Z.Favorites; local found=false
+            for i,fid in ipairs(f) do if fid==s.id then table.remove(f,i); found=true; break end end
+            if not found then table.insert(f,s.id) end
+            UpdateRow(s)
+        end)
+        UpdateRow(s)
+    end
+
+    -- شريط البحث + متعدد + عشوائي
+    local shTop=Instance.new("Frame")
+    shTop.Size=UDim2.new(1,0,0,58); shTop.BackgroundColor3=BG2
+    shTop.BorderSizePixel=0; shTop.Parent=shPage
+    local stC=Instance.new("UICorner"); stC.CornerRadius=UDim.new(0,6); stC.Parent=shTop
+
+    local searchBox=Instance.new("TextBox")
+    searchBox.Size=UDim2.new(1,-100,0,24); searchBox.Position=UDim2.new(0,6,0,3)
+    searchBox.BackgroundColor3=BG3; searchBox.PlaceholderText=T("searchPH")
+    searchBox.Text=""; searchBox.TextColor3=WHT; searchBox.PlaceholderColor3=FG3
+    searchBox.TextSize=11; searchBox.Font=Enum.Font.Gotham; searchBox.BorderSizePixel=0
+    searchBox.ClearTextOnFocus=false; searchBox.Parent=shTop
+    local sbC2=Instance.new("UICorner"); sbC2.CornerRadius=UDim.new(0,5); sbC2.Parent=searchBox
+    local rndBtn=Instance.new("TextButton")
+    rndBtn.Size=UDim2.new(0,86,0,24); rndBtn.Position=UDim2.new(1,-92,0,3)
+    rndBtn.BackgroundColor3=BG3; rndBtn.Text=T("random"); rndBtn.TextColor3=WHT
+    rndBtn.TextSize=10; rndBtn.Font=Enum.Font.GothamBold; rndBtn.BorderSizePixel=0; rndBtn.Parent=shTop
+    local rbC=Instance.new("UICorner"); rbC.CornerRadius=UDim.new(0,5); rbC.Parent=rndBtn
+    Hover(rndBtn,BG3,BG5)
+
+    -- ✅ زر الاختيار المتعدد
+    local multiBtn=Instance.new("TextButton")
+    multiBtn.Size=UDim2.new(1,-12,0,26); multiBtn.Position=UDim2.new(0,6,0,30)
+    multiBtn.BackgroundColor3=getgenv().Y3Z.MultiSelect and WHT or BG3
+    multiBtn.TextColor3=getgenv().Y3Z.MultiSelect and BLK or WHT
+    multiBtn.Text=(getgenv().Y3Z.MultiSelect and "🔀 "..T("multiOn").." ✓" or "🔀 "..T("multiOff"))
+    multiBtn.TextSize=11; multiBtn.Font=Enum.Font.GothamBold; multiBtn.BorderSizePixel=0; multiBtn.Parent=shTop
+    local mbC=Instance.new("UICorner"); mbC.CornerRadius=UDim.new(0,5); mbC.Parent=multiBtn
+
+    multiBtn.MouseButton1Click:Connect(function()
+        getgenv().Y3Z.MultiSelect = not getgenv().Y3Z.MultiSelect
+        if getgenv().Y3Z.MultiSelect then
+            multiBtn.BackgroundColor3=WHT; multiBtn.TextColor3=BLK
+            multiBtn.Text="🔀 "..T("multiOn").." ✓"
+        else
+            multiBtn.BackgroundColor3=BG3; multiBtn.TextColor3=WHT
+            multiBtn.Text="🔀 "..T("multiOff")
+            -- عند الإيقاف: احتفظ بأول شيدر فقط
+            local first=nil
+            for _,x in ipairs(S) do
+                if getgenv().Y3Z.ShaderStates[x.id].enabled then
+                    if first==nil then first=x.id
+                    else getgenv().Y3Z.ShaderStates[x.id].enabled=false; UpdateRow(x) end
+                end
+            end
+            getgenv().Y3Z.ActiveShader=first
+        end
+        ApplyAllActiveShaders()
+        for _,x in ipairs(S) do UpdateRow(x) end
+    end)
+
+    -- شريط الفئات الفرعية
+    local subBar=Instance.new("ScrollingFrame")
+    subBar.Size=UDim2.new(1,0,0,34); subBar.Position=UDim2.new(0,0,0,58)
+    subBar.BackgroundColor3=BG2; subBar.BorderSizePixel=0
+    subBar.ScrollBarThickness=2; subBar.ScrollBarImageColor3=WHT; subBar.ScrollBarImageTransparency=0.7
+    subBar.ScrollingDirection=Enum.ScrollingDirection.X
+    subBar.CanvasSize=UDim2.new(0,0,0,0); subBar.Parent=shPage
+    local sbarC=Instance.new("UICorner"); sbarC.CornerRadius=UDim.new(0,6); sbarC.Parent=subBar
+    local sbarL=Instance.new("UIListLayout")
+    sbarL.FillDirection=Enum.FillDirection.Horizontal; sbarL.Padding=UDim.new(0,4)
+    sbarL.VerticalAlignment=Enum.VerticalAlignment.Center; sbarL.Parent=subBar
+    local sbarP=Instance.new("UIPadding")
+    sbarP.PaddingLeft=UDim.new(0,4); sbarP.PaddingRight=UDim.new(0,4); sbarP.Parent=subBar
+
+    local subContent=Instance.new("Frame")
+    subContent.Size=UDim2.new(1,0,1,-96); subContent.Position=UDim2.new(0,0,0,96)
+    subContent.BackgroundTransparency=1; subContent.Parent=shPage
+
+    local subData={}
+    local currentSub=nil
+    local function ShowSub(id)
+        for cid,d in pairs(subData) do
+            if cid==id then d.btn.BackgroundColor3=WHT; d.btn.TextColor3=BLK; d.page.Visible=true
+            else d.btn.BackgroundColor3=BG3; d.btn.TextColor3=FG2; d.page.Visible=false end
+        end
+        currentSub=id
+    end
+    for _,cat in ipairs(Cat) do
+        local btn=Instance.new("TextButton")
+        btn.Size=UDim2.new(0,96,0,26); btn.BackgroundColor3=BG3
+        btn.Text=cat.ic.." "..CN(cat); btn.TextColor3=FG2
+        btn.TextSize=10; btn.Font=Enum.Font.GothamBold; btn.BorderSizePixel=0; btn.Parent=subBar
+        local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,5); c.Parent=btn
+        local page=Instance.new("ScrollingFrame")
+        page.Size=UDim2.new(1,0,1,0); page.BackgroundTransparency=1
+        page.BorderSizePixel=0; page.ScrollBarThickness=3
+        page.ScrollBarImageColor3=WHT; page.ScrollBarImageTransparency=0.6
+        page.Visible=false; page.Parent=subContent
+        local l=Instance.new("UIListLayout")
+        l.Padding=UDim.new(0,4); l.SortOrder=Enum.SortOrder.LayoutOrder; l.Parent=page
+        subData[cat.id]={btn=btn,page=page,cat=cat}
+        btn.MouseButton1Click:Connect(function() ShowSub(cat.id) end)
+    end
+    task.spawn(function()
+        while subBar.Parent do
+            subBar.CanvasSize=UDim2.new(0,sbarL.AbsoluteContentSize.X+10,0,0)
+            task.wait(0.3)
+        end
+    end)
+
+    local idx=0
+    for _,s in ipairs(S) do
+        idx=idx+1
+        local p=subData[s.cat] and subData[s.cat].page
+        if p then CreateShaderRow(s,p,idx) end
+    end
+    for _,d in pairs(subData) do
+        local rAll=Instance.new("TextButton")
+        rAll.Size=UDim2.new(1,-8,0,32); rAll.BackgroundColor3=BG4
+        rAll.Text="🔄 "..T("resetAll"); rAll.TextColor3=WHT
+        rAll.TextSize=12; rAll.Font=Enum.Font.GothamBold; rAll.BorderSizePixel=0
+        rAll.LayoutOrder=9999; rAll.Parent=d.page
+        local rac=Instance.new("UICorner"); rac.CornerRadius=UDim.new(0,8); rac.Parent=rAll
+        Hover(rAll,BG4,BG5)
+        rAll.MouseButton1Click:Connect(function()
+            for _,s in ipairs(S) do
+                getgenv().Y3Z.ShaderStates[s.id].enabled=false
+                UpdateRow(s)
+            end
+            getgenv().Y3Z.ActiveShader=nil
+            ResetLighting()
+        end)
+    end
+    searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+        local txt=string.lower(searchBox.Text)
+        if currentSub then
+            for _,s in ipairs(S) do
+                if s.cat==currentSub then
+                    local r=refs[s.id]
+                    if r then r.row.Visible=(txt=="" or string.find(string.lower(SL(s)),txt,1,true)~=nil) end
+                end
+            end
+        end
+    end)
+    rndBtn.MouseButton1Click:Connect(function()
+        local rnd=S[math.random(1,#S)]
+        ToggleShader(rnd); ShowSub(rnd.cat)
+    end)
+    ShowSub("realistic")
+
+    -- ===== دالة بناء بطاقة =====
+    local function scrollPage(parent)
+        local sf=Instance.new("ScrollingFrame")
+        sf.Size=UDim2.new(1,0,1,0); sf.BackgroundTransparency=1
+        sf.BorderSizePixel=0; sf.ScrollBarThickness=3
+        sf.ScrollBarImageColor3=WHT; sf.ScrollBarImageTransparency=0.6
+        sf.Parent=parent
+        local l=Instance.new("UIListLayout")
+        l.Padding=UDim.new(0,5); l.SortOrder=Enum.SortOrder.LayoutOrder; l.Parent=sf
+        return sf
+    end
+    local function toolCard(parent,ic,title)
+        local card=Instance.new("Frame")
+        card.Size=UDim2.new(1,-8,0,50); card.BackgroundColor3=BG2
+        card.BorderSizePixel=0; card.Parent=parent
+        local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,8); c.Parent=card
+        local s=Instance.new("UIStroke"); s.Color=BRD; s.Thickness=1; s.Transparency=0.5; s.Parent=card
+        local i=Instance.new("TextLabel")
+        i.Size=UDim2.new(0,28,1,0); i.Position=UDim2.new(0,10,0,0)
+        i.BackgroundTransparency=1; i.Text=ic; i.TextSize=18
+        i.Font=Enum.Font.GothamBold; i.Parent=card
+        local t=Instance.new("TextLabel")
+        t.Size=UDim2.new(1,-170,1,0); t.Position=UDim2.new(0,44,0,0)
+        t.BackgroundTransparency=1; t.Text=title; t.TextColor3=WHT
+        t.TextSize=12; t.Font=Enum.Font.GothamMedium
+        t.TextXAlignment=Enum.TextXAlignment.Left; t.Parent=card
+        return card
+    end
+    local function toggleCard(parent,ic,title,onAct,offAct)
+        local card=toolCard(parent,ic,title)
+        local btn=Instance.new("TextButton")
+        btn.Size=UDim2.new(0,70,0,28); btn.Position=UDim2.new(1,-80,0,11)
+        btn.BackgroundColor3=BG3; btn.Text=T("enable"); btn.TextColor3=WHT
+        btn.TextSize=11; btn.Font=Enum.Font.GothamBold; btn.BorderSizePixel=0; btn.Parent=card
+        local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,6); c.Parent=btn
+        local on=false
+        btn.MouseButton1Click:Connect(function()
+            on=not on
+            if on then btn.Text="✓ "..T("active"); btn.BackgroundColor3=WHT; btn.TextColor3=BLK
+                if onAct then pcall(onAct) end
+            else btn.Text=T("enable"); btn.BackgroundColor3=BG3; btn.TextColor3=WHT
+                if offAct then pcall(offAct) end end
+        end)
+        return card,btn
+    end
+    local function buttonCard(parent,ic,title,btnText,onClick)
+        local card=toolCard(parent,ic,title)
+        local btn=Instance.new("TextButton")
+        btn.Size=UDim2.new(0,80,0,28); btn.Position=UDim2.new(1,-90,0,11)
+        btn.BackgroundColor3=BG4; btn.Text=btnText; btn.TextColor3=WHT
+        btn.TextSize=11; btn.Font=Enum.Font.GothamBold; btn.BorderSizePixel=0; btn.Parent=card
+        local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,6); c.Parent=btn
+        Hover(btn,BG4,BG5)
+        btn.MouseButton1Click:Connect(function() pcall(onClick) end)
+        return card
+    end
+
+    -- ===== تاب 2: الأدوات =====
+    local utilPage=tabs[2].page
+    local utilScroll=scrollPage(utilPage)
+
+    -- سرعة
+    local spCard=toolCard(utilScroll,"🏃",T("speed"))
+    local spVal=16
+    local spLabel=Instance.new("TextLabel")
+    spLabel.Size=UDim2.new(0,54,0,24); spLabel.Position=UDim2.new(1,-160,0,13)
+    spLabel.BackgroundColor3=BG3; spLabel.Text="16"; spLabel.TextColor3=WHT
+    spLabel.TextSize=11; spLabel.Font=Enum.Font.GothamBold; spLabel.BorderSizePixel=0; spLabel.Parent=spCard
+    local spc=Instance.new("UICorner"); spc.CornerRadius=UDim.new(0,5); spc.Parent=spLabel
+    local spM=Instance.new("TextButton")
+    spM.Size=UDim2.new(0,24,0,24); spM.Position=UDim2.new(1,-90,0,13)
+    spM.BackgroundColor3=BG4; spM.Text="−"; spM.TextColor3=WHT; spM.TextSize=15
+    spM.Font=Enum.Font.GothamBold; spM.BorderSizePixel=0; spM.Parent=spCard
+    local spmc=Instance.new("UICorner"); spmc.CornerRadius=UDim.new(0,5); spmc.Parent=spM
+    Hover(spM,BG4,BG5)
+    local spP=Instance.new("TextButton")
+    spP.Size=UDim2.new(0,24,0,24); spP.Position=UDim2.new(1,-62,0,13)
+    spP.BackgroundColor3=BG4; spP.Text="+"; spP.TextColor3=WHT; spP.TextSize=15
+    spP.Font=Enum.Font.GothamBold; spP.BorderSizePixel=0; spP.Parent=spCard
+    local sppc=Instance.new("UICorner"); sppc.CornerRadius=UDim.new(0,5); sppc.Parent=spP
+    Hover(spP,BG4,BG5)
+    local function applySp()
+        local ch=LP.Character
+        if ch and ch:FindFirstChild("Humanoid") then ch.Humanoid.WalkSpeed=spVal end
+        spLabel.Text=tostring(spVal)
+    end
+    spM.MouseButton1Click:Connect(function() spVal=math.max(1,spVal-4); applySp() end)
+    spP.MouseButton1Click:Connect(function() spVal=math.min(200,spVal+4); applySp() end)
+
+    -- قفز
+    local jpCard=toolCard(utilScroll,"🦘",T("jump"))
+    local jpVal=50
+    local jpLabel=Instance.new("TextLabel")
+    jpLabel.Size=UDim2.new(0,54,0,24); jpLabel.Position=UDim2.new(1,-160,0,13)
+    jpLabel.BackgroundColor3=BG3; jpLabel.Text="50"; jpLabel.TextColor3=WHT
+    jpLabel.TextSize=11; jpLabel.Font=Enum.Font.GothamBold; jpLabel.BorderSizePixel=0; jpLabel.Parent=jpCard
+    local jpc=Instance.new("UICorner"); jpc.CornerRadius=UDim.new(0,5); jpc.Parent=jpLabel
+    local jpM=Instance.new("TextButton")
+    jpM.Size=UDim2.new(0,24,0,24); jpM.Position=UDim2.new(1,-90,0,13)
+    jpM.BackgroundColor3=BG4; jpM.Text="−"; jpM.TextColor3=WHT; jpM.TextSize=15
+    jpM.Font=Enum.Font.GothamBold; jpM.BorderSizePixel=0; jpM.Parent=jpCard
+    local jpmc=Instance.new("UICorner"); jpmc.CornerRadius=UDim.new(0,5); jpmc.Parent=jpM
+    Hover(jpM,BG4,BG5)
+    local jpP=Instance.new("TextButton")
+    jpP.Size=UDim2.new(0,24,0,24); jpP.Position=UDim2.new(1,-62,0,13)
+    jpP.BackgroundColor3=BG4; jpP.Text="+"; jpP.TextColor3=WHT; jpP.TextSize=15
+    jpP.Font=Enum.Font.GothamBold; jpP.BorderSizePixel=0; jpP.Parent=jpCard
+    local jppc=Instance.new("UICorner"); jppc.CornerRadius=UDim.new(0,5); jppc.Parent=jpP
+    Hover(jpP,BG4,BG5)
+    local function applyJp()
+        local ch=LP.Character
+        if ch and ch:FindFirstChild("Humanoid") then ch.Humanoid.JumpPower=jpVal end
+        jpLabel.Text=tostring(jpVal)
+    end
+    jpM.MouseButton1Click:Connect(function() jpVal=math.max(10,jpVal-10); applyJp() end)
+    jpP.MouseButton1Click:Connect(function() jpVal=math.min(300,jpVal+10); applyJp() end)
+
+    -- أدوات تبديل
+    local infJumpConn
+    toggleCard(utilScroll,"🦘",T("infJump"),function()
+        infJumpConn=UIS.JumpRequest:Connect(function()
+            local ch=LP.Character
+            if ch and ch:FindFirstChild("Humanoid") then ch.Humanoid:ChangeState(Enum.HumanoidStateType.Jumping) end
+        end)
+    end,function() if infJumpConn then infJumpConn:Disconnect() end end)
+
+    local noclipConn
+    toggleCard(utilScroll,"👻",T("noclip"),function()
+        noclipConn=RunService.Stepped:Connect(function()
+            if LP.Character then
+                for _,v in pairs(LP.Character:GetDescendants()) do
+                    if v:IsA("BasePart") and v.CanCollide then v.CanCollide=false end
+                end
+            end
+        end)
+    end,function()
+        if noclipConn then noclipConn:Disconnect() end
+        if LP.Character then
+            for _,v in pairs(LP.Character:GetDescendants()) do
+                if v:IsA("BasePart") then v.CanCollide=true end
+            end
+        end
+    end)
+
+    local flyConn,flyBody,flyGyro
+    toggleCard(utilScroll,"🕊️",T("fly"),function()
+        local ch=LP.Character
+        if not ch then return end
+        local hrp=ch:FindFirstChild("HumanoidRootPart")
+        local hum=ch:FindFirstChild("Humanoid")
+        if not hrp or not hum then return end
+        flyBody=Instance.new("BodyVelocity")
+        flyBody.MaxForce=Vector3.new(1e5,1e5,1e5); flyBody.Velocity=Vector3.new(0,0,0)
+        flyBody.Parent=hrp
+        flyGyro=Instance.new("BodyGyro")
+        flyGyro.MaxTorque=Vector3.new(1e5,1e5,1e5); flyGyro.P=1e4; flyGyro.Parent=hrp
+        hum.PlatformStand=true
+        flyConn=RunService.RenderStepped:Connect(function()
+            local cam=workspace.CurrentCamera
+            local move=Vector3.new(0,0,0)
+            if UIS:IsKeyDown(Enum.KeyCode.W) then move=move+cam.CFrame.LookVector end
+            if UIS:IsKeyDown(Enum.KeyCode.S) then move=move-cam.CFrame.LookVector end
+            if UIS:IsKeyDown(Enum.KeyCode.A) then move=move-cam.CFrame.RightVector end
+            if UIS:IsKeyDown(Enum.KeyCode.D) then move=move+cam.CFrame.RightVector end
+            if UIS:IsKeyDown(Enum.KeyCode.Space) then move=move+Vector3.new(0,1,0) end
+            if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then move=move-Vector3.new(0,1,0) end
+            flyBody.Velocity=move*100
+            flyGyro.CFrame=cam.CFrame
+        end)
+    end,function()
+        if flyConn then flyConn:Disconnect() end
+        if flyBody then flyBody:Destroy() end
+        if flyGyro then flyGyro:Destroy() end
+        if LP.Character and LP.Character:FindFirstChild("Humanoid") then LP.Character.Humanoid.PlatformStand=false end
+    end)
+
+    toggleCard(utilScroll,"💡",T("fullBright"),function()
+        Lighting.Brightness=3; Lighting.Ambient=WHT; Lighting.OutdoorAmbient=WHT
+    end,ResetLighting)
+
+    local afkConn
+    toggleCard(utilScroll,"🚫",T("antiAfk"),function()
+        afkConn=LP.Idled:Connect(function()
+            pcall(function() VirtualUser:CaptureController(); VirtualUser:ClickButton2(Vector2.new()) end)
+        end)
+    end,function() if afkConn then afkConn:Disconnect() end end)
+
+    toggleCard(utilScroll,"⚡",T("fpsBoost"),function()
+        pcall(function() settings().Rendering.QualityLevel=Enum.QualityLevel.Level01 end)
+    end,function()
+        pcall(function() settings().Rendering.QualityLevel=Enum.QualityLevel.Level07 end)
+    end)
+
+    local cycleConn
+    toggleCard(utilScroll,"🔄",T("autoCycle"),function()
+        cycleConn=task.spawn(function()
+            while true do
+                task.wait(5)
+                if getgenv().Y3Z and not getgenv().Y3Z.ActiveShader then
+                    local rnd=S[math.random(1,#S)]; ToggleShader(rnd)
+                end
+            end
+        end)
+    end,function() if cycleConn then task.cancel(cycleConn) end end)
+
+    buttonCard(utilScroll,"💀",T("resetChar"),"Reset",function()
+        local ch=LP.Character
+        if ch and ch:FindFirstChild("Humanoid") then ch.Humanoid.Health=0 end
+    end)
+
+    buttonCard(utilScroll,"🗑️",T("clearChat"),"Clear",function()
+        local cg=CoreGui:FindFirstChild("RobloxGui")
+        if cg then local chat=cg:FindFirstChild("Chat") if chat then chat:ClearAllChildren() end end
+    end)
+
+    buttonCard(utilScroll,"🔁",T("rejoin"),"Rejoin",function()
+        pcall(function() TeleportService:Teleport(game.PlaceId, LP) end)
+    end)
+
+    -- التحكم بالوقت
+    local timeCard=toolCard(utilScroll,"🕐",T("timeCtrl"))
+    local timeVal=14
+    local timeLabel=Instance.new("TextLabel")
+    timeLabel.Size=UDim2.new(0,54,0,24); timeLabel.Position=UDim2.new(1,-160,0,13)
+    timeLabel.BackgroundColor3=BG3; timeLabel.Text="14.0"; timeLabel.TextColor3=WHT
+    timeLabel.TextSize=11; timeLabel.Font=Enum.Font.GothamBold; timeLabel.BorderSizePixel=0; timeLabel.Parent=timeCard
+    local tc=Instance.new("UICorner"); tc.CornerRadius=UDim.new(0,5); tc.Parent=timeLabel
+    local tM=Instance.new("TextButton")
+    tM.Size=UDim2.new(0,24,0,24); tM.Position=UDim2.new(1,-90,0,13)
+    tM.BackgroundColor3=BG4; tM.Text="−"; tM.TextColor3=WHT; tM.TextSize=15
+    tM.Font=Enum.Font.GothamBold; tM.BorderSizePixel=0; tM.Parent=timeCard
+    local tmc=Instance.new("UICorner"); tmc.CornerRadius=UDim.new(0,5); tmc.Parent=tM
+    Hover(tM,BG4,BG5)
+    local tP=Instance.new("TextButton")
+    tP.Size=UDim2.new(0,24,0,24); tP.Position=UDim2.new(1,-62,0,13)
+    tP.BackgroundColor3=BG4; tP.Text="+"; tP.TextColor3=WHT; tP.TextSize=15
+    tP.Font=Enum.Font.GothamBold; tP.BorderSizePixel=0; tP.Parent=timeCard
+    local tpc=Instance.new("UICorner"); tpc.CornerRadius=UDim.new(0,5); tpc.Parent=tP
+    Hover(tP,BG4,BG5)
+    local function applyTime() Lighting.ClockTime=timeVal; timeLabel.Text=string.format("%.1f",timeVal) end
+    tM.MouseButton1Click:Connect(function() timeVal=math.max(0,timeVal-0.5); applyTime() end)
+    tP.MouseButton1Click:Connect(function() timeVal=math.min(24,timeVal+0.5); applyTime() end)
+
+    -- الجاذبية
+    local gravCard=toolCard(utilScroll,"🌍",T("gravityCtrl"))
+    local gravVal=196.2
+    local gravLabel=Instance.new("TextLabel")
+    gravLabel.Size=UDim2.new(0,60,0,24); gravLabel.Position=UDim2.new(1,-160,0,13)
+    gravLabel.BackgroundColor3=BG3; gravLabel.Text="196"; gravLabel.TextColor3=WHT
+    gravLabel.TextSize=11; gravLabel.Font=Enum.Font.GothamBold; gravLabel.BorderSizePixel=0; gravLabel.Parent=gravCard
+    local gc=Instance.new("UICorner"); gc.CornerRadius=UDim.new(0,5); gc.Parent=gravLabel
+    local gM=Instance.new("TextButton")
+    gM.Size=UDim2.new(0,24,0,24); gM.Position=UDim2.new(1,-90,0,13)
+    gM.BackgroundColor3=BG4; gM.Text="−"; gM.TextColor3=WHT; gM.TextSize=15
+    gM.Font=Enum.Font.GothamBold; gM.BorderSizePixel=0; gM.Parent=gravCard
+    local gmc=Instance.new("UICorner"); gmc.CornerRadius=UDim.new(0,5); gmc.Parent=gM
+    Hover(gM,BG4,BG5)
+    local gP=Instance.new("TextButton")
+    gP.Size=UDim2.new(0,24,0,24); gP.Position=UDim2.new(1,-62,0,13)
+    gP.BackgroundColor3=BG4; gP.Text="+"; gP.TextColor3=WHT; gP.TextSize=15
+    gP.Font=Enum.Font.GothamBold; gP.BorderSizePixel=0; gP.Parent=gravCard
+    local gpc=Instance.new("UICorner"); gpc.CornerRadius=UDim.new(0,5); gpc.Parent=gP
+    Hover(gP,BG4,BG5)
+    local function applyGrav() workspace.Gravity=gravVal; gravLabel.Text=tostring(math.floor(gravVal)) end
+    gM.MouseButton1Click:Connect(function() gravVal=math.max(0,gravVal-10); applyGrav() end)
+    gP.MouseButton1Click:Connect(function() gravVal=math.min(500,gravVal+10); applyGrav() end)
+
+    -- ===== تاب 3: المرئيات =====
+    local visPage=tabs[3].page
+    local visScroll=scrollPage(visPage)
+
+    toggleCard(visScroll,"👤",T("esp"),function()
+        for _,p in ipairs(Players:GetPlayers()) do
+            if p~=LP and p.Character then
+                local hl=Instance.new("Highlight"); hl.FillColor=WHT
+                hl.FillTransparency=0.5; hl.OutlineColor=BLK; hl.Parent=p.Character
+            end
+        end
+    end,function()
+        for _,p in ipairs(Players:GetPlayers()) do
+            if p.Character then
+                for _,c in ipairs(p.Character:GetChildren()) do
+                    if c:IsA("Highlight") then c:Destroy() end
+                end
+            end
+        end
+    end)
+
+    toggleCard(visScroll,"🏷️",T("nameTags"),function()
+        for _,p in ipairs(Players:GetPlayers()) do
+            if p~=LP and p.Character then
+                local head=p.Character:FindFirstChild("Head")
+                if head then
+                    local bb=Instance.new("BillboardGui")
+                    bb.Size=UDim2.new(0,200,0,50); bb.StudsOffset=Vector3.new(0,3,0)
+                    bb.AlwaysOnTop=true; bb.Parent=head
+                    local tl=Instance.new("TextLabel")
+                    tl.Size=UDim2.new(1,0,1,0); tl.BackgroundTransparency=1
+                    tl.Text=p.Name; tl.TextColor3=WHT; tl.TextStrokeTransparency=0
+                    tl.TextSize=16; tl.Font=Enum.Font.GothamBold; tl.Parent=bb
+                end
+            end
+        end
+    end,function()
+        for _,p in ipairs(Players:GetPlayers()) do
+            if p.Character then
+                local head=p.Character:FindFirstChild("Head")
+                if head then
+                    for _,c in ipairs(head:GetChildren()) do
+                        if c:IsA("BillboardGui") then c:Destroy() end
+                    end
+                end
+            end
+        end
+    end)
+
+    -- FOV
+    local fovCard=toolCard(visScroll,"🔭",T("fov"))
+    local fovVal=70
+    local fovLabel=Instance.new("TextLabel")
+    fovLabel.Size=UDim2.new(0,54,0,24); fovLabel.Position=UDim2.new(1,-160,0,13)
+    fovLabel.BackgroundColor3=BG3; fovLabel.Text="70"; fovLabel.TextColor3=WHT
+    fovLabel.TextSize=11; fovLabel.Font=Enum.Font.GothamBold; fovLabel.BorderSizePixel=0; fovLabel.Parent=fovCard
+    local fovc=Instance.new("UICorner"); fovc.CornerRadius=UDim.new(0,5); fovc.Parent=fovLabel
+    local fovM=Instance.new("TextButton")
+    fovM.Size=UDim2.new(0,24,0,24); fovM.Position=UDim2.new(1,-90,0,13)
+    fovM.BackgroundColor3=BG4; fovM.Text="−"; fovM.TextColor3=WHT; fovM.TextSize=15
+    fovM.Font=Enum.Font.GothamBold; fovM.BorderSizePixel=0; fovM.Parent=fovCard
+    local fmc=Instance.new("UICorner"); fmc.CornerRadius=UDim.new(0,5); fmc.Parent=fovM
+    Hover(fovM,BG4,BG5)
+    local fovP=Instance.new("TextButton")
+    fovP.Size=UDim2.new(0,24,0,24); fovP.Position=UDim2.new(1,-62,0,13)
+    fovP.BackgroundColor3=BG4; fovP.Text="+"; fovP.TextColor3=WHT; fovP.TextSize=15
+    fovP.Font=Enum.Font.GothamBold; fovP.BorderSizePixel=0; fovP.Parent=fovCard
+    local fpc=Instance.new("UICorner"); fpc.CornerRadius=UDim.new(0,5); fpc.Parent=fovP
+    Hover(fovP,BG4,BG5)
+    local function applyFov()
+        local cam=workspace.CurrentCamera
+        if cam then cam.FieldOfView=fovVal end
+        fovLabel.Text=tostring(fovVal)
+    end
+    fovM.MouseButton1Click:Connect(function() fovVal=math.max(30,fovVal-5); applyFov() end)
+    fovP.MouseButton1Click:Connect(function() fovVal=math.min(120,fovVal+5); applyFov() end)
+
+    -- Crosshair
+    local crossGUI = Instance.new("ScreenGui"); crossGUI.Name="y3z_Cross"; crossGUI.Parent=UIParent
+    crossGUI.ResetOnSpawn=false; crossGUI.DisplayOrder=999
+    local cross = Instance.new("Frame"); cross.Size=UDim2.new(0,20,0,20)
+    cross.Position=UDim2.new(0.5,-10,0.5,-10); cross.BackgroundTransparency=1
+    cross.Visible=false; cross.Parent=crossGUI
+    local h1=Instance.new("Frame"); h1.Size=UDim2.new(1,0,0,2); h1.Position=UDim2.new(0,0,0.5,-1)
+    h1.BackgroundColor3=WHT; h1.BorderSizePixel=0; h1.Parent=cross
+    local v1=Instance.new("Frame"); v1.Size=UDim2.new(0,2,1,0); v1.Position=UDim2.new(0.5,-1,0,0)
+    v1.BackgroundColor3=WHT; v1.BorderSizePixel=0; v1.Parent=cross
+    toggleCard(visScroll,"🎯",T("crosshair"),function() cross.Visible=true end,function() cross.Visible=false end)
+
+    -- Cinematic bars
+    local barsGUI = Instance.new("ScreenGui"); barsGUI.Name="y3z_Bars"; barsGUI.Parent=UIParent
+    barsGUI.ResetOnSpawn=false; barsGUI.DisplayOrder=997
+    local topBar=Instance.new("Frame"); topBar.Size=UDim2.new(1,0,0,0); topBar.Position=UDim2.new(0,0,0,0)
+    topBar.BackgroundColor3=BLK; topBar.BorderSizePixel=0; topBar.Parent=barsGUI
+    local botBar=Instance.new("Frame"); botBar.Size=UDim2.new(1,0,0,0); botBar.Position=UDim2.new(0,0,1,0)
+    botBar.BackgroundColor3=BLK; botBar.BorderSizePixel=0; botBar.Parent=barsGUI
+    toggleCard(visScroll,"🎞️",T("cinematicBars"),function()
+        TweenService:Create(topBar,TweenInfo.new(0.3),{Size=UDim2.new(1,0,0,50)}):Play()
+        TweenService:Create(botBar,TweenInfo.new(0.3),{Size=UDim2.new(1,0,0,50),Position=UDim2.new(0,0,1,-50)}):Play()
+    end,function()
+        TweenService:Create(topBar,TweenInfo.new(0.3),{Size=UDim2.new(1,0,0,0)}):Play()
+        TweenService:Create(botBar,TweenInfo.new(0.3),{Size=UDim2.new(1,0,0,0),Position=UDim2.new(0,0,1,0)}):Play()
+    end)
+
+    -- Dimmer
+    local dimFrame=Instance.new("Frame"); dimFrame.Size=UDim2.new(1,0,1,0)
+    dimFrame.BackgroundColor3=BLK; dimFrame.BackgroundTransparency=1
+    dimFrame.BorderSizePixel=0; dimFrame.Parent=SG; dimFrame.Visible=false
+    toggleCard(visScroll,"🌑",T("dimmer"),function()
+        dimFrame.Visible=true; dimFrame.BackgroundTransparency=0.5
+    end,function() dimFrame.Visible=false; dimFrame.BackgroundTransparency=1 end)
+
+    -- ===== تاب 4: اللاعبين =====
+    local plrPage=tabs[4].page
+    local plrScroll=scrollPage(plrPage)
+    tabs[4].onActivate=function()
+        for _,c in ipairs(plrScroll:GetChildren()) do
+            if c:IsA("Frame") then c:Destroy() end
+        end
+        for i,p in ipairs(Players:GetPlayers()) do
+            if p~=LP then
+                local card=Instance.new("Frame")
+                card.Size=UDim2.new(1,-8,0,48); card.BackgroundColor3=BG2
+                card.BorderSizePixel=0; card.LayoutOrder=i; card.Parent=plrScroll
+                local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,8); c.Parent=card
+                local s=Instance.new("UIStroke"); s.Color=BRD; s.Thickness=1; s.Transparency=0.5; s.Parent=card
+                local nm=Instance.new("TextLabel")
+                nm.Size=UDim2.new(1,-180,1,0); nm.Position=UDim2.new(0,10,0,0)
+                nm.BackgroundTransparency=1; nm.Text=p.DisplayName.." (@"..p.Name..")"
+                nm.TextColor3=WHT; nm.TextSize=12; nm.Font=Enum.Font.GothamMedium
+                nm.TextXAlignment=Enum.TextXAlignment.Left; nm.Parent=card
+                local tpBtn=Instance.new("TextButton")
+                tpBtn.Size=UDim2.new(0,68,0,26); tpBtn.Position=UDim2.new(1,-160,0,11)
+                tpBtn.BackgroundColor3=BG3; tpBtn.Text=T("teleport"); tpBtn.TextColor3=WHT
+                tpBtn.TextSize=11; tpBtn.Font=Enum.Font.GothamBold; tpBtn.BorderSizePixel=0; tpBtn.Parent=card
+                local tpc=Instance.new("UICorner"); tpc.CornerRadius=UDim.new(0,6); tpc.Parent=tpBtn
+                Hover(tpBtn,BG3,BG5)
+                tpBtn.MouseButton1Click:Connect(function()
+                    if p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+                        local myRoot=LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+                        if myRoot then myRoot.CFrame=p.Character.HumanoidRootPart.CFrame+Vector3.new(0,3,0) end
+                    end
+                end)
+                local cpBtn=Instance.new("TextButton")
+                cpBtn.Size=UDim2.new(0,56,0,26); cpBtn.Position=UDim2.new(1,-88,0,11)
+                cpBtn.BackgroundColor3=BG3; cpBtn.Text=T("copyName"); cpBtn.TextColor3=WHT
+                cpBtn.TextSize=11; cpBtn.Font=Enum.Font.GothamBold; cpBtn.BorderSizePixel=0; cpBtn.Parent=card
+                local cbc=Instance.new("UICorner"); cbc.CornerRadius=UDim.new(0,6); cbc.Parent=cpBtn
+                Hover(cpBtn,BG3,BG5)
+                cpBtn.MouseButton1Click:Connect(function()
+                    if setclipboard then pcall(function() setclipboard(p.Name) end) end
+                end)
+            end
+        end
+    end
+
+    -- ===== تاب 5: المفضلة =====
+    local favPage=tabs[5].page
+    local favScroll=scrollPage(favPage)
+    local emptyLabel=Instance.new("TextLabel")
+    emptyLabel.Size=UDim2.new(1,-8,0,60); emptyLabel.BackgroundTransparency=1
+    emptyLabel.Text=T("noFav"); emptyLabel.TextColor3=FG3
+    emptyLabel.TextSize=12; emptyLabel.Font=Enum.Font.GothamMedium
+    emptyLabel.TextWrapped=true; emptyLabel.Parent=favPage
+    tabs[5].onActivate=function()
+        for _,c in ipairs(favScroll:GetChildren()) do
+            if c:IsA("Frame") then c:Destroy() end
+        end
+        local any=false; local n=0
+        for _,s in ipairs(S) do
+            local isFav=false
+            for _,f in ipairs(getgenv().Y3Z.Favorites) do if f==s.id then isFav=true; break end end
+            if isFav then
+                any=true; n=n+1
+                local row=Instance.new("Frame")
+                row.Size=UDim2.new(1,-8,0,38); row.BackgroundColor3=BG2
+                row.BorderSizePixel=0; row.LayoutOrder=n; row.Parent=favScroll
+                local rc=Instance.new("UICorner"); rc.CornerRadius=UDim.new(0,8); rc.Parent=row
+                local ic=Instance.new("TextLabel")
+                ic.Size=UDim2.new(0,24,1,0); ic.Position=UDim2.new(0,10,0,0)
+                ic.BackgroundTransparency=1; ic.Text=s.ic; ic.TextSize=15
+                ic.Font=Enum.Font.GothamBold; ic.Parent=row
+                local nm=Instance.new("TextLabel")
+                nm.Size=UDim2.new(1,-200,1,0); nm.Position=UDim2.new(0,40,0,0)
+                nm.BackgroundTransparency=1; nm.Text=SL(s); nm.TextColor3=WHT
+                nm.TextSize=12; nm.Font=Enum.Font.GothamMedium
+                nm.TextXAlignment=Enum.TextXAlignment.Left; nm.Parent=row
+                local plBtn=Instance.new("TextButton")
+                plBtn.Size=UDim2.new(0,68,0,26); plBtn.Position=UDim2.new(1,-160,0,6)
+                plBtn.BackgroundColor3=BG3; plBtn.Text=T("enable"); plBtn.TextColor3=WHT
+                plBtn.TextSize=11; plBtn.Font=Enum.Font.GothamBold; plBtn.BorderSizePixel=0; plBtn.Parent=row
+                local pbc=Instance.new("UICorner"); pbc.CornerRadius=UDim.new(0,5); pbc.Parent=plBtn
+                local rmBtn=Instance.new("TextButton")
+                rmBtn.Size=UDim2.new(0,60,0,26); rmBtn.Position=UDim2.new(1,-84,0,6)
+                rmBtn.BackgroundColor3=BG4; rmBtn.Text="★"; rmBtn.TextColor3=WHT
+                rmBtn.TextSize=14; rmBtn.Font=Enum.Font.GothamBold; rmBtn.BorderSizePixel=0; rmBtn.Parent=row
+                local rbc2=Instance.new("UICorner"); rbc2.CornerRadius=UDim.new(0,5); rbc2.Parent=rmBtn
+                plBtn.MouseButton1Click:Connect(function() ToggleShader(s) end)
+                rmBtn.MouseButton1Click:Connect(function()
+                    for i,fid in ipairs(getgenv().Y3Z.Favorites) do
+                        if fid==s.id then table.remove(getgenv().Y3Z.Favorites,i); break end
+                    end
+                    UpdateRow(s); tabs[5].onActivate()
+                end)
+            end
+        end
+        emptyLabel.Visible=not any
+    end
+
+    -- ===== تاب 6: الإعدادات (آخر) =====
+    local setPage=tabs[6].page
+    local setScroll=scrollPage(setPage)
+
+    local function settingCard(ic,title,desc)
+        local card=Instance.new("Frame")
+        card.Size=UDim2.new(1,-8,0,86); card.BackgroundColor3=BG2
+        card.BorderSizePixel=0; card.Parent=setScroll
+        local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,10); c.Parent=card
+        local s=Instance.new("UIStroke"); s.Color=BRD; s.Thickness=1; s.Transparency=0.5; s.Parent=card
+        local i=Instance.new("TextLabel")
+        i.Size=UDim2.new(0,32,0,32); i.Position=UDim2.new(0,10,0,10)
+        i.BackgroundColor3=BG3; i.Text=ic; i.TextSize=18
+        i.Font=Enum.Font.GothamBold; i.BorderSizePixel=0; i.Parent=card
+        local ic2=Instance.new("UICorner"); ic2.CornerRadius=UDim.new(0,8); ic2.Parent=i
+        local ttl=Instance.new("TextLabel")
+        ttl.Size=UDim2.new(1,-60,0,18); ttl.Position=UDim2.new(0,50,0,12)
+        ttl.BackgroundTransparency=1; ttl.Text=title; ttl.TextColor3=WHT
+        ttl.TextSize=13; ttl.Font=Enum.Font.GothamBold
+        ttl.TextXAlignment=Enum.TextXAlignment.Left; ttl.Parent=card
+        local dsc=Instance.new("TextLabel")
+        dsc.Size=UDim2.new(1,-60,0,30); dsc.Position=UDim2.new(0,50,0,32)
+        dsc.BackgroundTransparency=1; dsc.Text=desc; dsc.TextColor3=FG3
+        dsc.TextSize=10; dsc.Font=Enum.Font.Gotham
+        dsc.TextXAlignment=Enum.TextXAlignment.Left; dsc.TextWrapped=true; dsc.Parent=card
+        return card
+    end
+
+    -- حجم الواجهة
+    local uiCard=settingCard("🖥️",T("uiScale"),T("uiScaleDesc"))
+    local uiC=Instance.new("TextLabel")
+    uiC.Size=UDim2.new(0,68,0,24); uiC.Position=UDim2.new(1,-160,0,54)
+    uiC.BackgroundColor3=BG3; uiC.Text=math.floor((getgenv().Y3Z.UIScale or 1)*100).."%"; uiC.TextColor3=WHT
+    uiC.TextSize=11; uiC.Font=Enum.Font.GothamBold; uiC.BorderSizePixel=0; uiC.Parent=uiCard
+    local ucc=Instance.new("UICorner"); ucc.CornerRadius=UDim.new(0,5); ucc.Parent=uiC
+    local uiMinus=Instance.new("TextButton")
+    uiMinus.Size=UDim2.new(0,26,0,26); uiMinus.Position=UDim2.new(1,-86,0,53)
+    uiMinus.BackgroundColor3=BG4; uiMinus.Text="−"; uiMinus.TextColor3=WHT; uiMinus.TextSize=16
+    uiMinus.Font=Enum.Font.GothamBold; uiMinus.BorderSizePixel=0; uiMinus.Parent=uiCard
+    local umc=Instance.new("UICorner"); umc.CornerRadius=UDim.new(0,5); umc.Parent=uiMinus
+    Hover(uiMinus,BG4,BG5)
+    local uiPlus=Instance.new("TextButton")
+    uiPlus.Size=UDim2.new(0,26,0,26); uiPlus.Position=UDim2.new(1,-56,0,53)
+    uiPlus.BackgroundColor3=BG4; uiPlus.Text="+"; uiPlus.TextColor3=WHT; uiPlus.TextSize=16
+    uiPlus.Font=Enum.Font.GothamBold; uiPlus.BorderSizePixel=0; uiPlus.Parent=uiCard
+    local upc=Instance.new("UICorner"); upc.CornerRadius=UDim.new(0,5); upc.Parent=uiPlus
+    Hover(uiPlus,BG4,BG5)
+    local uiVal=getgenv().Y3Z.UIScale or 1.0
+    local function applyUI()
+        getgenv().Y3Z.UIScale=uiVal
+        TweenService:Create(Main,TweenInfo.new(0.25),{
+            Size=UDim2.new(0,bW*uiVal,0,bH*uiVal),
+            Position=UDim2.new(0.5,-(bW*uiVal)/2,0.5,-(bH*uiVal)/2)
+        }):Play()
+        uiC.Text=math.floor(uiVal*100).."%"
+    end
+    uiMinus.MouseButton1Click:Connect(function() uiVal=math.max(0.6,uiVal-0.1); applyUI() end)
+    uiPlus.MouseButton1Click:Connect(function() uiVal=math.min(1.6,uiVal+0.1); applyUI() end)
+
+    -- حجم المربع
+    local boxCard=settingCard("📦",T("boxScale"),T("boxScaleDesc"))
+    local boxC=Instance.new("TextLabel")
+    boxC.Size=UDim2.new(0,68,0,24); boxC.Position=UDim2.new(1,-160,0,54)
+    boxC.BackgroundColor3=BG3; boxC.Text=math.floor((getgenv().Y3Z.BoxScale or 1)*100).."%"; boxC.TextColor3=WHT
+    boxC.TextSize=11; boxC.Font=Enum.Font.GothamBold; boxC.BorderSizePixel=0; boxC.Parent=boxCard
+    local bcc=Instance.new("UICorner"); bcc.CornerRadius=UDim.new(0,5); bcc.Parent=boxC
+    local boxMinus=Instance.new("TextButton")
+    boxMinus.Size=UDim2.new(0,26,0,26); boxMinus.Position=UDim2.new(1,-86,0,53)
+    boxMinus.BackgroundColor3=BG4; boxMinus.Text="−"; boxMinus.TextColor3=WHT; boxMinus.TextSize=16
+    boxMinus.Font=Enum.Font.GothamBold; boxMinus.BorderSizePixel=0; boxMinus.Parent=boxCard
+    local bmc=Instance.new("UICorner"); bmc.CornerRadius=UDim.new(0,5); bmc.Parent=boxMinus
+    Hover(boxMinus,BG4,BG5)
+    local boxPlus=Instance.new("TextButton")
+    boxPlus.Size=UDim2.new(0,26,0,26); boxPlus.Position=UDim2.new(1,-56,0,53)
+    boxPlus.BackgroundColor3=BG4; boxPlus.Text="+"; boxPlus.TextColor3=WHT; boxPlus.TextSize=16
+    boxPlus.Font=Enum.Font.GothamBold; boxPlus.BorderSizePixel=0; boxPlus.Parent=boxCard
+    local bpc=Instance.new("UICorner"); bpc.CornerRadius=UDim.new(0,5); bpc.Parent=boxPlus
+    Hover(boxPlus,BG4,BG5)
+    local boxVal=getgenv().Y3Z.BoxScale or 1.0
+    local function applyBox()
+        getgenv().Y3Z.BoxScale=boxVal
+        TweenService:Create(Float,TweenInfo.new(0.2),{Size=UDim2.new(0,72*boxVal,0,72*boxVal)}):Play()
+        boxC.Text=math.floor(boxVal*100).."%"
+    end
+    boxMinus.MouseButton1Click:Connect(function() boxVal=math.max(0.5,boxVal-0.1); applyBox() end)
+    boxPlus.MouseButton1Click:Connect(function() boxVal=math.min(2.0,boxVal+0.1); applyBox() end)
+
+    -- إعادة تعيين
+    local resetCard=settingCard("🔄",T("reset"),T("resetDesc"))
+    local rBtn=Instance.new("TextButton")
+    rBtn.Size=UDim2.new(0,96,0,26); rBtn.Position=UDim2.new(1,-110,0,53)
+    rBtn.BackgroundColor3=BG4; rBtn.Text="Reset"; rBtn.TextColor3=WHT
+    rBtn.TextSize=11; rBtn.Font=Enum.Font.GothamBold; rBtn.BorderSizePixel=0; rBtn.Parent=resetCard
+    local rbc3=Instance.new("UICorner"); rbc3.CornerRadius=UDim.new(0,5); rbc3.Parent=rBtn
+    Hover(rBtn,BG4,BG5)
+    rBtn.MouseButton1Click:Connect(function()
+        ResetLighting(); getgenv().Y3Z.ActiveShader=nil
+        for _,s in ipairs(S) do
+            getgenv().Y3Z.ShaderStates[s.id].enabled=false
+            UpdateRow(s)
+        end
+    end)
+
+    -- 3 فتحات حفظ/تحميل
+    for slot=1,3 do
+        local saveCard=settingCard("💾",T("save").." "..T("slot").." "..slot,T("saveDesc"))
+        local saveBtn=Instance.new("TextButton")
+        saveBtn.Size=UDim2.new(0,56,0,26); saveBtn.Position=UDim2.new(1,-130,0,53)
+        saveBtn.BackgroundColor3=WHT; saveBtn.Text="Save"; saveBtn.TextColor3=BLK
+        saveBtn.TextSize=11; saveBtn.Font=Enum.Font.GothamBold; saveBtn.BorderSizePixel=0; saveBtn.Parent=saveCard
+        local svbc=Instance.new("UICorner"); svbc.CornerRadius=UDim.new(0,5); svbc.Parent=saveBtn
+        local loadBtn=Instance.new("TextButton")
+        loadBtn.Size=UDim2.new(0,56,0,26); loadBtn.Position=UDim2.new(1,-70,0,53)
+        loadBtn.BackgroundColor3=BG4; loadBtn.Text="Load"; loadBtn.TextColor3=WHT
+        loadBtn.TextSize=11; loadBtn.Font=Enum.Font.GothamBold; loadBtn.BorderSizePixel=0; loadBtn.Parent=saveCard
+        local ldbc=Instance.new("UICorner"); ldbc.CornerRadius=UDim.new(0,5); ldbc.Parent=loadBtn
+        Hover(loadBtn,BG4,BG5)
+        saveBtn.MouseButton1Click:Connect(function()
+            local data={version="5.1",activeShader=getgenv().Y3Z.ActiveShader,
+                multiSelect=getgenv().Y3Z.MultiSelect,
+                intensities={},favorites=getgenv().Y3Z.Favorites,
+                uiScale=uiVal,boxScale=boxVal}
+            for id,st in pairs(getgenv().Y3Z.ShaderStates) do
+                data.intensities[id]={enabled=st.enabled,intensity=st.intensity}
+            end
+            local ok2=saveSlot(slot,data)
+            saveBtn.Text=ok2 and "✓" or "✗"; saveBtn.BackgroundColor3=ok2 and BG3 or BG3
+            task.delay(1.5,function() saveBtn.Text="Save"; saveBtn.BackgroundColor3=WHT end)
+        end)
+        loadBtn.MouseButton1Click:Connect(function()
+            local data=loadSlot(slot)
+            if not data then
+                loadBtn.Text="✗"; task.delay(1.5,function() loadBtn.Text="Load" end); return
+            end
+            if data.intensities then
+                for id,st in pairs(data.intensities) do
+                    if getgenv().Y3Z.ShaderStates[id] then
+                        getgenv().Y3Z.ShaderStates[id].enabled=st.enabled
+                        getgenv().Y3Z.ShaderStates[id].intensity=st.intensity
+                    end
+                end
+            end
+            if data.multiSelect~=nil then getgenv().Y3Z.MultiSelect=data.multiSelect end
+            if data.favorites then getgenv().Y3Z.Favorites=data.favorites end
+            if data.uiScale then uiVal=data.uiScale; applyUI() end
+            if data.boxScale then boxVal=data.boxScale; applyBox() end
+            getgenv().Y3Z.ActiveShader=data.activeShader
+            ApplyAllActiveShaders()
+            for _,s in ipairs(S) do UpdateRow(s) end
+            loadBtn.Text="✓"
+            task.delay(1.5,function() loadBtn.Text="Load" end)
+        end)
+    end
+
+    -- ===== التفعيل =====
+    setActiveTab(1)
+    SB.MouseButton1Click:Connect(function() setActiveTab(6) end)
+
+    task.spawn(function()
+        while SG.Parent do
+            local cur=getgenv().Y3Z.ActiveShader
+            if not getgenv().Y3Z.MultiSelect then
+                local an=T("none")
+                if cur then for _,x in ipairs(S) do if x.id==cur then an=SL(x); break end end end
+                updateStatus(an)
+            end
+            task.wait(1)
+        end
+    end)
+
+    task.spawn(function()
+        while SG.Parent do
+            for _,d in pairs(tabs) do
+                local sf=d.page:FindFirstChildOfClass("ScrollingFrame")
+                if sf then
+                    local lay=sf:FindFirstChildOfClass("UIListLayout")
+                    if lay then sf.CanvasSize=UDim2.new(0,0,0,lay.AbsoluteContentSize.Y+10) end
+                end
+            end
+            for _,data in pairs(subData) do
+                local lay=data.page:FindFirstChildOfClass("UIListLayout")
+                if lay then data.page.CanvasSize=UDim2.new(0,0,0,lay.AbsoluteContentSize.Y+10) end
+            end
+            task.wait(0.5)
+        end
+    end)
+
+    print("[y3z] ✅ v5.1 loaded | 150 shaders | Multi-Select: "..tostring(getgenv().Y3Z.MultiSelect))
+end
+
+ShowWelcome()
+ShowLanguage()
+
+end)
+
+if not ok then
+    warn("═══════ y3z ERROR ═══════")
+    warn(tostring(err))
+    warn("════════════════════════")
+else
+    print("[y3z] ✅ Launched")
+end
